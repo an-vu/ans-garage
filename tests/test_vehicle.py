@@ -43,6 +43,17 @@ report = addon.surfaces_module().last_report()
 meshes = [o for o in bpy.context.scene.objects if o.type == "MESH"]
 root = next((c for c in bpy.context.scene.collection.children if c.get("unbound_assembly_path")), None)
 check("Vehicle assembled", root is not None, root.name if root else None)
+# The car's game: named by its export (one from before 1.3.0 names none: NFS Unbound), kept on the car and in its
+# collection's name.
+games = importlib.import_module(addon.__name__ + ".games")
+game = json.loads((export / "manifest.json").read_text(encoding="utf-8-sig")).get("Game", "unbound")
+check("The car and its collection carry their game's name", root is not None and addon.car_game(root) == game
+      and any(c.name.startswith(games.LABELS[game] + " | ") for c in bpy.data.collections), {"Game": game})
+# A preset whose wheels or tires come from the shared libraries is reported, not built into the car (the BMW M1 has one).
+issues, unused = addon.assembly_module().findings(root)
+library_presets = [l for l in json.loads(root.get("diagnostics_json") or "[]") if l.startswith("Unresolved preset items")]
+check("Assembly without issues (presets that need shared library parts aside)", issues == len(library_presets),
+      {"Issues": issues, "Unused": unused, "Presets": len(library_presets)})
 groups = [g for g in (root.children if root else []) if g.get("unbound_choice_group")]
 names = {g.get("unbound_label", g.name): [v.get("unbound_label", v.name) for v in g.children if "unbound_option" in v]
          for g in groups}
@@ -145,7 +156,7 @@ factory_rims = addon.assembly_module().wheels.factory_rims(data)
 blueprint_of = {u["MeshId"]: u["BlueprintGuid"] for u in data["MeshUses"]}
 bpy.context.view_layer.update()
 depsgraph = bpy.context.evaluated_depsgraph_get()
-tires, tire_meshes, sizes_exported = {}, {}, True
+tires, tire_meshes, sizes_exported, thresholds, sidewalls = {}, {}, True, True, {}
 for w in data["Wheels"]:
     axle = "Front" if w["Facing"]["Front"] else "Rear"
     diameter, width = tire_config["Diameter" + axle], addon.assembly_module().wheels.rim_width(data, tire_config, axle)
@@ -155,11 +166,18 @@ for w in data["Wheels"]:
         item = next(i for i in data["Items"] if i["Asset"] == inst["source_item"])
         infos = sorted(item["TireMeshInfos"], key=lambda x: -x["InnerDiameter"])
         ratio = rim / diameter
-        expected = infos[min(0 if ratio >= item["Raw"]["SmallToMedRatio"] else 1 if ratio >= item["Raw"]["MedToLargeRatio"] else 2, len(infos) - 1)]
+        small, large = item["Raw"].get("SmallToMedRatio"), item["Raw"].get("MedToLargeRatio")
+        if small is None or large is None:
+            # NFS Heat: the item has no size thresholds; the size whose bead is nearest the rim (unchecked in the game).
+            thresholds, expected = False, min(infos, key=lambda x: abs(x["InnerDiameter"] - rim))
+        else:
+            expected = infos[min(0 if ratio >= small else 1 if ratio >= large else 2, len(infos) - 1)]
         sizes_exported &= all(m["MeshGuid"] in blueprint_of.values() for i in infos for m in i["Meshes"])
         for o in inst.all_objects:
             if o.type == "MESH":
                 tire_meshes[w["Name"]] = tire_meshes.get(w["Name"], 0) + 1
+                if o.get("unbound_wheel_fit"):
+                    sidewalls[w["Name"]] = [wheel_fit.other_sidewall(o), game == "heat" and not w["Facing"].get("Left")]
                 m = wheel_fit.measure(o, depsgraph) if o.get("unbound_wheel_fit") else None
                 placed = next((i for i in infos if any(x["MeshGuid"] == blueprint_of.get(o.get("unbound_mesh_id")) for x in i["Meshes"])), None)
                 tires[w["Name"]] = m and {"FormulaError": m["FormulaError"],
@@ -169,12 +187,22 @@ for w in data["Wheels"]:
                                           "Sidewall": [placed and placed["InnerDiameter"], expected["InnerDiameter"]]}
 check("One tire mesh on each wheel (no part doubled)",
       len(tire_meshes) == len(data["Wheels"]) and all(n == 1 for n in tire_meshes.values()), tire_meshes)
+# NFS Heat's tire shader moves the other sidewall on wheels facing the other way (the right ones); NFS Unbound's never.
+check("A tire moves its other sidewall only where the game's tire shader does",
+      len(sidewalls) == len(data["Wheels"]) and all(fitted == expected for fitted, expected in sidewalls.values()), sidewalls)
 check("Stock tires fitted per vertex with the game's tire shader formula",
       len(tires) == len(data["Wheels"]) and all(t and t["FormulaError"] < 1e-5 for t in tires.values()), tires)
+# A tire mesh is a little larger than the size its item records. NFS Unbound's: tread 0.7 mm out, bead 2 mm in. NFS Heat's:
+# tread 3.5 mm out, bead 9.1 mm in (whether the game feeds the fit other offsets there is unchecked).
+size_tolerance = {"unbound": 0.005, "heat": 0.01}[game]
 check("Stock tires at the car's tire size: tread at the diameter, bead at the rim, width at the rim width",
-      tires and all(t and abs(t["Tread"][0] - t["Tread"][1]) < 0.005 and abs(t["Bead"][0] - t["Bead"][1]) < 0.005
-                    and 0 <= t["Width"][0] - t["Width"][1] < 0.04 for t in tires.values()))
-check("Stock tire sidewall size as the game picks it (rim/tire ratio)" + ("" if sizes_exported else ": export before 1.0.9 holds one size"),
+      tires and all(t and abs(t["Tread"][0] - t["Tread"][1]) < size_tolerance and abs(t["Bead"][0] - t["Bead"][1]) < size_tolerance
+                    and 0 <= t["Width"][0] - t["Width"][1] < 0.04 for t in tires.values()),
+      {"Tolerance": size_tolerance, "Off (tread, bead, width)": {k: t and [round(t[x][0] - t[x][1], 4) for x in ("Tread", "Bead", "Width")]
+                                                               for k, t in tires.items()}})
+check(("Stock tire sidewall size as the game picks it (rim/tire ratio)" if thresholds else
+       "Stock tire sidewall size by the nearest bead (the game's items have no size thresholds)")
+      + ("" if sizes_exported else ": export before 1.0.9 holds one size"),
       tires and (not sizes_exported or all(t and t["Sidewall"][0] == t["Sidewall"][1] for t in tires.values())),
       {k: t and t["Sidewall"] for k, t in tires.items()})
 # Brake discs and calipers: scaled about the wheel centre by rim diameter x BrakeDiscRatio / 0.4, like the game.
@@ -198,13 +226,19 @@ moving = json.loads(root.get("ans_garage_moving_parts_json") or "null") if root 
 check("Moving parts built from the source graph", moving is not None and all(c["Attached"] > 0 for c in moving["Controls"]),
       moving and {"Controls": ["%s/%s" % (c["Group"], c["Label"]) for c in moving["Controls"]], "Issues": moving["Issues"],
                   "Skipped": [x["Control"] for x in moving["Skipped"]]})
+check("Moving parts have readable names", moving is not None and not any("propertyinfo" in c["Label"].lower() for c in moving["Controls"]),
+      moving and [c["Label"] for c in moving["Controls"]])
 profiles_mod = addon.surfaces_module().profiles_module()
 scope = addon.car_scope(root)
 tint_groups = {text: profiles_mod.runtime_group(scope, field=f) for f, text in profiles_mod.TINT_FIELDS}
-# Light tints only where the car's lens shaders take them (not the Evija's, Integra's or Chiron's).
-check("Window tint (and headlight/taillight tints where the lenses take them) are live controls with the car's own values",
-      tint_groups["Window tint"] is not None and all(g is None or g.users > 0 for g in tint_groups.values()),
-      {t: (list(g["unbound_stock_value"]), g.users) if g else None for t, g in tint_groups.items()})
+# Light tints only where the car's lens shaders take them (not the Evija's, Integra's or Chiron's). Live only in the
+# games whose tint parameters are read live (profiles.LIVE_FIELDS); elsewhere the car's own values are built in.
+if any(f in profiles_mod.LIVE_FIELDS[game] for f, _ in profiles_mod.TINT_FIELDS):
+    check("Window tint (and headlight/taillight tints where the lenses take them) are live controls with the car's own values",
+          tint_groups["Window tint"] is not None and all(g is None or g.users > 0 for g in tint_groups.values()),
+          {t: (list(g["unbound_stock_value"]), g.users) if g else None for t, g in tint_groups.items()})
+else:
+    check("No live tint controls: this game's tints are built in as the car has them", not any(tint_groups.values()))
 stance = addon.stance_module()
 st_obj, st_rows = stance.controls(root), stance.sliders(root)
 check("Stance sliders from the car's own data (ride height, front and rear camber)",
@@ -315,8 +349,16 @@ for o, i in occupied:
                    next((x["Issue"] for x in report["Issues"] if x.get("Object") == o.name), "no report"))
         unbuilt[sh + ": " + why[:200]] += 1
 built = sum(b for _, b in by_shader.values())
-check("Visible surfaces built", True, {"Visible": len(occupied), "Built": built, "ByShader(visible,built)": by_shader})
-check("Visible unbuilt surfaces (reasons)", True, dict(unbuilt))
+check("Visible surfaces built", occupied and built == len(occupied),
+      {"Visible": len(occupied), "Built": built, "ByShader(visible,built)": by_shader})
+check("Visible unbuilt surfaces (reasons)", not unbuilt, dict(unbuilt))
+# Built from the game's own profiles: its shader database, and no shader group under the other game's name.
+databases = {json.loads(m["unbound_surface_evidence_json"]).get("ShaderDatabaseSHA256")
+             for m in bpy.data.materials if m.get("unbound_surface_profile")}
+others = [games.LABELS[g] + " | " for g in games.LABELS if g != game]
+check("Materials come from the game's own shader database", databases == {profiles_mod.profiles(game)["DatabaseSHA256"]}
+      and not any(g.name.lower().startswith(tuple((o + "cs_").lower() for o in others)) for g in bpy.data.node_groups),
+      {"Databases": len(databases)})
 exposure = {k: n for k, n in unbuilt.items() if k.endswith("after specialization: 44.w")}
 check("No visible surface left unbuilt by the camera exposure alone (a live tint falls back to the stock tint)",
       not exposure, exposure)

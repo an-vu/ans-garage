@@ -1,3 +1,7 @@
+# 1.4.1
+
+- No changes; version kept in step with An's Garage for Blender 1.4.1.
+
 # 1.4.0
 
 - No changes; version kept in step with An's Garage for Blender 1.4.0.

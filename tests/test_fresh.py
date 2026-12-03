@@ -32,10 +32,9 @@ def report():
     return unbound_batch.surfaces_module().last_report()
 
 
-ADDON_FILES = ["__init__.py", "games.py", "greetings.txt", "heat_shader_profiles.json.gz", "unbound_animation.py",
-               "unbound_assembly.py", "unbound_liveries.py", "unbound_materials.py", "unbound_plates.py", "unbound_profiles.py",
-               "unbound_rims.py", "unbound_shader_profiles.json.gz", "unbound_stance.py", "unbound_surfaces.py",
-               "unbound_tires.py", "unbound_wheels.py"]
+ADDON_FILES = ["__init__.py", "animation.py", "assembly.py", "games.py", "greetings.txt",
+               "heat_shader_profiles.json.gz", "liveries.py", "materials.py", "plates.py", "profiles.py", "rims.py",
+               "stance.py", "surfaces.py", "tires.py", "unbound_shader_profiles.json.gz", "wheels.py"]
 check("Install ZIP has exactly the add-on files", sorted(names) == ["ans_garage/" + n for n in ADDON_FILES], names)
 VERSION = ".".join(map(str, unbound_batch.bl_info["version"]))
 check("Installed version matches the ZIP's name", Path(args[0]).stem.endswith("-" + VERSION), VERSION)

@@ -16,8 +16,8 @@ import numpy as np
 args = sys.argv[sys.argv.index("--") + 1:]
 addon, materials, out = Path(args[0]), Path(args[1]), Path(args[2])
 sys.path.insert(0, str(addon.parent))
-P = importlib.import_module(addon.name + ".unbound_profiles")
-M = importlib.import_module(addon.name + ".unbound_materials")
+P = importlib.import_module(addon.name + ".profiles")
+M = importlib.import_module(addon.name + ".materials")
 
 N = 48  # N*N samples
 DEBUG = args[3] if len(args) > 3 else None

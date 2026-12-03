@@ -1,4 +1,4 @@
-"""Builds each source material slot from its compiled source-shader profile (unbound_profiles.py).
+"""Builds each source material slot from its compiled source-shader profile (profiles.py).
 
 This module never edits geometry or guesses a UV layer from its ordinal/name. Shaders without a resolved profile stay
 unconnected and are reported.
@@ -59,7 +59,7 @@ def locate_export(obj, state, explicit, documents):
 def tangent_basis(obj, mesh_record, root, layer, cache):
     """Compare this actual mesh's FBX basis with Blender, before wiring normals."""
     import numpy as np
-    from .unbound_materials import parsed_fbx
+    from .materials import parsed_fbx
     cache_key = (obj.data.as_pointer(), layer, str(root), obj.get("unbound_fbx_geometry_id"))
     if cache_key in cache:
         return cache[cache_key]
@@ -181,15 +181,15 @@ def surface_steps(objects=None, export_path=None):
             except Exception as exc:
                 report["Issues"].append({"Object": obj.name, "Slot": index, "Issue": str(exc)})
     report["Summary"] = summarize(report)
-    from .unbound_materials import FBX_TREES
+    from .materials import FBX_TREES
     FBX_TREES.clear()
     LAST_REPORT["report"] = report
     return report
 
 
 def profiles_module():
-    from . import unbound_profiles
-    return unbound_profiles
+    from . import profiles
+    return profiles
 
 
 def set_texture_overrides(obj, overrides):

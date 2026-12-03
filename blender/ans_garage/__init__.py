@@ -4,7 +4,7 @@ Imports the manifest's exported FBX files without recentering or applying transf
 Source slots are restored, then surfaces are built from compiled source-shader profiles
 (static state) before vehicle assembly. Shaders without a resolved profile stay unconnected and are reported.
 """
-bl_info = {"name": "An's Garage for Blender", "author": "An Vu", "version": (1, 4, 0), "blender": (4, 1, 0),
+bl_info = {"name": "An's Garage for Blender", "author": "An Vu", "version": (1, 4, 1), "blender": (4, 1, 0),
            "location": "File > Import > An's Garage vehicle; 3D View > Sidebar > An's Garage",
            "description": "Import NFS Unbound vehicles exported with An's Garage for Frosty",
            "category": "Import-Export"}
@@ -83,29 +83,29 @@ def safe_fbx(root, relative):
 
 # The add-on's modules, imported once (their caches, such as the loaded shader profiles, persist between imports).
 def assembly_module():
-    from . import unbound_assembly
-    return unbound_assembly
+    from . import assembly
+    return assembly
 
 
 def materials_module():
-    from . import unbound_materials
-    return unbound_materials
+    from . import materials
+    return materials
 
 
 def tires_module():
-    from . import unbound_tires
-    return unbound_tires
+    from . import tires
+    return tires
 
 
 def plates_module():
-    from . import unbound_plates
-    return unbound_plates
+    from . import plates
+    return plates
 
 
 # Libraries exported once by An's Garage for Frosty (kind -> module that reads its index).
 def rims_module():
-    from . import unbound_rims
-    return unbound_rims
+    from . import rims
+    return rims
 
 
 class _ShaderTextures:
@@ -310,8 +310,8 @@ def plate_label(index, key, root=None):
 
 
 def liveries_module():
-    from . import unbound_liveries
-    return unbound_liveries
+    from . import liveries
+    return liveries
 
 
 def car_scope(root):
@@ -320,13 +320,13 @@ def car_scope(root):
 
 
 def animation_module():
-    from . import unbound_animation
-    return unbound_animation
+    from . import animation
+    return animation
 
 
 def stance_module():
-    from . import unbound_stance
-    return unbound_stance
+    from . import stance
+    return stance
 
 
 class CarReport:
@@ -414,8 +414,8 @@ def tire_index(folder):
 
 
 def surfaces_module():
-    from . import unbound_surfaces
-    return unbound_surfaces
+    from . import surfaces
+    return surfaces
 
 
 def import_library_parts(manifest):

@@ -1,8 +1,9 @@
 """Shared by the tests: measure a fitted wheel mesh (tire or rim) against the game's wheel shader formula.
 
 P.yz += normalize(P.yz) * lerp(W.y, W.x + W.z, Color0.b); along the axle (X) rims P.x += (0.5 - Color0.a) * 2 * W.w and
-tires P.x -= Color0.a * W.w, in the mesh's own space, Color0 read as raw bytes. Applied here with numpy to the mesh as
-modelled, independently of the add-on.
+tires P.x -= Color0.a * W.w, in the mesh's own space, Color0 read as raw bytes. NFS Heat's tire shader moves the other
+sidewall on wheels facing the other way: P.x += (1 - Color0.a) * W.w. Applied here with numpy to the mesh as modelled,
+independently of the add-on.
 """
 import numpy as np
 
@@ -11,6 +12,19 @@ def _raw(colour, values):
     if colour.data_type != "BYTE_COLOR":
         return values
     return np.where(values <= 0.0031308, values * 12.92, 1.055 * np.power(np.clip(values, 0, None), 1 / 2.4) - 0.055)
+
+
+def other_sidewall(obj):
+    """Whether a fitted tire moves its other sidewall (the Wheel fit modifier's input; NFS Heat's right wheels)."""
+    modifier = obj.modifiers.get("Wheel fit")
+    if modifier is None:
+        return False
+    ids = {i.name: i.identifier for i in modifier.node_group.interface.items_tree if getattr(i, "in_out", None) == "INPUT"}
+    key = ids.get("Tire's other sidewall (NFS Heat, right wheels)")
+    if key is None:
+        return False
+    inputs = getattr(getattr(modifier, "properties", None), "inputs", None)
+    return bool(getattr(inputs, key).value) if inputs is not None else bool(modifier[key])
 
 
 def measure(obj, depsgraph):
@@ -43,7 +57,10 @@ def measure(obj, depsgraph):
     unit = co[:, 1:] / np.where(radius > 0, radius, 1)[:, None]
     expected = co.copy()
     expected[:, 1:] += unit * (w_y + (w_xz - w_y) * blue)[:, None]
-    expected[:, 0] += -alpha * w_w if obj.get("unbound_wheel_fit_tire") else (0.5 - alpha) * 2 * w_w
+    if obj.get("unbound_wheel_fit_tire"):
+        expected[:, 0] += (1 - alpha) * w_w if other_sidewall(obj) else -alpha * w_w
+    else:
+        expected[:, 0] += (0.5 - alpha) * 2 * w_w
     fitted_radius = np.linalg.norm(fitted[:, 1:], axis=1)
     error = float(np.abs(fitted - expected).max()) if fitted.shape == expected.shape else float("inf")
     return {"FormulaError": error, "Radius": (float(fitted_radius.min()), float(fitted_radius.max())),

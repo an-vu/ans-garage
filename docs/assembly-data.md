@@ -1,6 +1,6 @@
 # Vehicle assembly
 
-`frosty/AnsGarage/src/Assembly.cs` writes `assembly.json` from the actual vehicle/item/blueprint relationships. `blender/ans_garage/unbound_assembly.py` assembles the imported FBX parts from it.
+`frosty/AnsGarage/src/Assembly.cs` writes `assembly.json` from the actual vehicle/item/blueprint relationships. `blender/ans_garage/assembly.py` assembles the imported FBX parts from it.
 
 RaceVehicleBlueprint links rim customization components to RaceWheelComponentData through LinkConnections. MeshCustomizationTagWithFacing supplies front/rear and left/right flags. Four independent authored transforms are retained; symmetry is not assumed. Blender placement uses the imported FBX root conversion matrix.
 
@@ -18,11 +18,11 @@ The first source permutation is an explicit preview policy. Source template SubI
 
 `assembly.json` "Stance" (Frosty `AssemblyRun.Stance`): the stock car item's `ControlArmTuningItemData` sub-item (`items/stanceitems/visualsuspensionsliders_<travel>`) and its tuning items, each `PerformanceModificationTuningItemData` → `TuningConfig` (`GenericTuningConfigData`) → `PerformanceTuning.PerformanceTuningData` (`RaceVehiclePerformanceTuningData`). A slider changes each attribute linearly from `ModificationMin` (slider minimum) to `ModificationMax` (maximum); attributes from several sliders add up.
 
-`blender/ans_garage/unbound_stance.py` drives each wheel's Suspension empty: `ATM_XCarBodyYOffset` (body down = wheels up), `ATM_XCarWheelCamberTop/Bottom<axle>` (camber, tops in, read as radians), `ATM_XCarWheelXOffsetTop/Bottom<axle>` (out along the axle). Caster and `ATM_XCarMultiplier` aren't applied. Unchecked: camber units and sign, and the top/bottom pair (equal in every car checked).
+`blender/ans_garage/stance.py` drives each wheel's Suspension empty: `ATM_XCarBodyYOffset` (body down = wheels up), `ATM_XCarWheelCamberTop/Bottom<axle>` (camber, tops in, read as radians), `ATM_XCarWheelXOffsetTop/Bottom<axle>` (out along the axle). Caster and `ATM_XCarMultiplier` aren't applied. Unchecked: camber units and sign, and the top/bottom pair (equal in every car checked).
 
 ## Moving parts
 
-`blender/ans_garage/unbound_animation.py` reads the vehicle blueprint's animation graph from `assembly.json` (field names are Frosty field-name hashes; the module computes them from the names).
+`blender/ans_garage/animation.py` reads the vehicle blueprint's animation graph from `assembly.json` (field names are Frosty field-name hashes; the module computes them from the names).
 
 - **Doors, windows, hood, boot:**
   - `NamedAnimationPropertyEntityData` (`sharedvehiclerigpropertyinfo_ldooropen`, ...) `.Value` drives `TransformAnimationEntityData.T`.
@@ -57,4 +57,4 @@ The first source permutation is an explicit preview policy. Source template SubI
 - Tire fitting reproduces the tire vertex shader's formula per vertex (Wheel fit modifier, see `development-notes.md`). Its inputs come from TireConfig (diameter, section width), the factory rim item (diameter, width) and the TireMeshInfo reference dimensions, and match a frame capture of the game (Lotus Evija rear). The sidewall size follows the tire item's `SmallToMedRatio` / `MedToLargeRatio`.
 - Factory rims keep their source dimensions; library rims are resized with the same formula. Brake discs and calipers are sized like the game's brake shader (rim diameter × `BrakeDiscRatio` / 0.4). Caliper offsets (`BrakeDiscXOffset`), loaded suspension and animation simulation are not reconstructed.
 
-Production algorithms contain no vehicle-specific offsets or asset IDs. The test suite (`tests/run_all.py`) assembles eleven cars and checks placement (every part option, shown one by one), part switching, presets and moving parts on each.
+Production algorithms contain no vehicle-specific offsets or asset IDs. The test suite (`tests/run_all.py`) assembles eleven NFS Unbound and six NFS Heat cars and checks placement (every part option, shown one by one), part switching, presets and moving parts on each.

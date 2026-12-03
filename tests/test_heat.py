@@ -1,4 +1,5 @@
-"""Fresh import of an NFS Heat vehicle (factory settings): its own shader profiles, runtime values and wheel rule.
+"""Fresh import of an NFS Heat vehicle (factory settings): what only NFS Heat has or lacks. What holds for a car of either
+game (assembly, tires, moving parts, every visible surface built) is in test_vehicle.py, which the NFS Heat cars run too.
 blender --background --factory-startup --python-exit-code 1 --python test_heat.py -- <addon parent dir> <export dir> <out dir>
 The export's parent folder is the shared parts folder (Heat's shader textures: shader-defaults).
 """
@@ -40,23 +41,14 @@ check("The export names its game in every document", all(
 status = bpy.ops.import_scene.ans_garage_vehicle(filepath=str(export / "manifest.json"))
 root = next((c for c in bpy.context.scene.collection.children if c.get("unbound_assembly_path")), None)
 check("Imported and assembled", status == {"FINISHED"} and root is not None, list(status))
-check("The car and its collection know their game", root is not None and addon.car_game(root) == "heat"
-      and any(c.name.startswith("Heat | ") for c in bpy.data.collections), root.name if root else None)
 text = bpy.data.texts[root["ans_garage_report"]].as_string()
-issues, unused = addon.assembly_module().findings(root)
-check("Assembly without issues", issues == 0, {"Issues": issues, "Unused": unused})
 
-# Materials: built from Heat's own profiles; the unbuilt ones only for the known reasons.
+# Materials: the unbuilt ones (all on hidden parts) only for the known reasons.
 report = addon.surfaces_module().last_report()
 built = [m for m in bpy.data.materials if m.get("unbound_surface_profile")]
-databases = Counter(json.loads(m["unbound_surface_evidence_json"]).get("ShaderDatabaseSHA256") for m in built)
-check("Materials come from NFS Heat's shader database", built and set(databases) == {P.profiles("heat")["DatabaseSHA256"]}
-      and P.profiles("heat")["DatabaseSHA256"] != P.profiles("unbound")["DatabaseSHA256"], {"Built materials": len(built)})
 reasons = Counter((u.get("Reason") or u.get("Issue") or "?") for u in report["Unsupported"] + report["Issues"])
 unknown = {r: n for r, n in reasons.items() if not r.startswith(KNOWN_GAPS)}
 check("Nothing unbuilt beyond the known gaps", not unknown, {"Unknown": unknown, "Known": {r[:60]: n for r, n in reasons.items() if r not in unknown}})
-shown, done = addon.visible_surfaces(root, ttl=0.0)
-check("Every visible surface built", shown and done == shown, {"Shown": shown, "Built": done})
 
 # Grilles: NFS Heat lights them in their own programs; built from the surface values of the program's material conversion.
 lit = [m for m in built if m["unbound_surface_profile"] == "unbound-compiled-forward-lit-v1"]
@@ -76,8 +68,6 @@ unchecked = [e["EngineConstantAssumption"] for e in lit_evidence if e.get("Engin
 check("Grille metalness: the engine constant taken from NFS Unbound is marked unchecked",
       unchecked and all(a["Values"] == {"cb0[1].x": 1.0} for a in unchecked)
       and "Grilles are built from the surface values" in text, {"Materials": len(unchecked)})
-check("No shader group carries the other game's name", not any(
-    g.name.startswith("Unbound | CS_") or g.name.startswith("Unbound | cs_") for g in bpy.data.node_groups))
 
 # Runtime values by Heat's 32-bit parameter handles: the stock paint and the window tint from the car's data.
 runtime, notes, _ = P.runtime_values(export / "assembly.json")
@@ -110,22 +100,6 @@ check("No dirt, dust and wet sliders", not any(prop in bpy.context.scene for _, 
 check("License plate left as the car has it, and said so", "NFS Heat's plates aren't read yet" in text)
 check("Report states what is unchecked in NFS Heat", "unchecked in NFS Heat" in text)
 
-# Wheels: Heat's tire shader moves the other sidewall on right wheels (g_facingParam.y <= 0).
-tires = [o for o in root.all_objects if o.type == "MESH" and o.get("unbound_wheel_fit_tire")]
-sides = Counter()
-for o in tires:
-    facing = P.wheel_facing(o, assembly) or {}
-    modifier = o.modifiers.get("Wheel fit")
-    ids = {i.name: i.identifier for i in modifier.node_group.interface.items_tree if getattr(i, "in_out", None) == "INPUT"}
-    key = ids["Tire's other sidewall (NFS Heat, right wheels)"]
-    inputs = getattr(getattr(modifier, "properties", None), "inputs", None)
-    other = bool(getattr(inputs, key).value) if inputs is not None else bool(modifier[key])
-    sides[("Left" if facing.get("Left") else "Right", other)] += 1
-check("Tires fitted: right wheels move the other sidewall, left wheels don't", tires and set(sides) == {("Left", False), ("Right", True)},
-      {"%s, other sidewall %s" % k: n for k, n in sides.items()})
-obj, controls = addon.animation_module().controls(root)
-check("Moving parts with readable names", controls and not any("propertyinfo" in c["Label"].lower() for c in controls),
-      [c["Label"] for c in controls])
 
 bpy.ops.wm.save_as_mainfile(filepath=str(out_dir / "heat.blend"))
 result = {"Version": ".".join(map(str, addon.bl_info["version"])), "Vehicle": manifest.get("Scope"), "Checks": checks,

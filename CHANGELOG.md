@@ -2,6 +2,18 @@
 
 Older Frosty plugin history: `frosty/AnsGarage/CHANGELOG.md`.
 
+## 1.4.1
+
+Housekeeping after NFS Heat: one name and one test for what both games share. Nothing changes in what is built.
+
+- **Add-on modules renamed.** The modules that serve both games lose their `unbound_` prefix: `profiles.py`, `assembly.py`, `surfaces.py`, `materials.py`, `wheels.py`, `tires.py`, `rims.py`, `plates.py`, `liveries.py`, `stance.py`, `animation.py`. Data of one game keeps its game's name (`unbound_shader_profiles.json.gz`, `heat_shader_profiles.json.gz`). The `unbound_*` properties stored in .blend files are unchanged: saved cars keep working. Older entries below name the modules as they were.
+- **One vehicle test for both games.** The six NFS Heat cars run the same vehicle test as the eleven NFS Unbound cars (`vehicle:heat/<car>`), 37 checks each.
+  - Moved into it from the `heat` test, as checks for a car of either game: the car's game on the car and its collection, the assembly without issues, materials from the game's own shader database, readable moving-part names, and which sidewall a tire moves.
+  - Two checks that only reported now fail when wrong: every visible surface built, and no visible surface left with a reason. All 17 cars pass them.
+  - The test knows what differs: NFS Heat's tire items without size thresholds, its other-sidewall rule, and which tints are live.
+- **The `heat` test keeps what only NFS Heat has or lacks** (16 checks; 23 before): runtime values by handle, the grilles, the unchecked marks, and the features that are still off.
+- **Found by running the vehicle test on NFS Heat:** a fitted NFS Heat tire is 3.5 mm larger at the tread and 9.1 mm smaller at the bead than the car's tire size (NFS Unbound: 0.7 mm and 2.1 mm). The formula is applied exactly; the difference is between the tire mesh and the size its item records. Whether the game feeds the fit other offsets there is unchecked, like the other wheel sizes in NFS Heat.
+
 ## 1.4.0
 
 Grilles of NFS Heat cars. NFS Unbound is unchanged: its profiles, recompiled with this compiler, are byte-identical.

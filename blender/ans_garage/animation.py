@@ -24,7 +24,7 @@ meshes (mirrors, hood, boot, spoiler) are parented to the empty.
 import json
 import math
 
-from .unbound_assembly import matrix_from_basis, world_matrix
+from .assembly import matrix_from_basis, world_matrix
 
 SAMPLES = 100
 # Euler order of TransformPart / Rotate* channels: yaw (Y), then pitch (X), then roll (Z). Not stated by the data; of

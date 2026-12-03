@@ -13,7 +13,7 @@ Caster and ATM_XCarMultiplier change no wheel position at rest and are not appli
 import json
 from pathlib import Path
 
-from .unbound_assembly import world_matrix
+from .assembly import world_matrix
 
 KEYS = {"ID_TUNING_RIDEHEIGHTHEIGHT": ("ride_height", "Ride height"),
         "ID_TUNING_CAMBERFRONT": ("camber_front", "Front camber"),

@@ -10,7 +10,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from . import games
-from . import unbound_wheels as wheels
+from . import wheels
 
 
 def category(item):

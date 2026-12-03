@@ -1,4 +1,4 @@
-"""Does a game's wheel vertex program move vertices by the wheel-fit rule the add-on applies (unbound_wheels.py)?
+"""Does a game's wheel vertex program move vertices by the wheel-fit rule the add-on applies (wheels.py)?
 
 usage: wheel_fit_check.py <unbound|heat> [shader name ending ...]
   default shaders: cs_pbr_tire_max and cs_pbr_rim_max (NFS Heat's names; NFS Unbound: cs_pbr_tire_max_lookdev roboto/cs_rim)

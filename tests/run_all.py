@@ -1,9 +1,10 @@
 """Run the Blender test suite with paths from settings.json.
 
 usage: python tests/run_all.py [full|quick] [--jobs N] [test ...]
-  test: existing, fresh, nodes, tires, plates, conditions, paint, twocars, liveries, rims, static, heat, vehicle:<export folder name>
+  test: existing, fresh, nodes, tires, plates, conditions, paint, twocars, liveries, rims, static, heat, vehicle:<export folder name>,
+        vehicle:heat/<export folder name> (an NFS Heat car: the same vehicle test)
   (no tests)  every test: existing, fresh, nodes, tires, plates, conditions, paint, twocars, liveries, rims, static, heat (an NFS Heat
-              car, when <exports_dir>/heat/audi-s5 is exported) and each vehicle in VEHICLES that is exported
+              car, when <exports_dir>/heat/audi-s5 is exported) and each vehicle in VEHICLES and HEAT_VEHICLES that is exported
   quick       nodes and vehicle:murcielago only
   full        run even tests whose inputs have not changed since they last passed
   --jobs N    Blender processes at once (default 12: on a 14-core laptop the run then takes as long as its longest test)
@@ -46,12 +47,13 @@ QUICK = ["nodes", "vehicle:murcielago"]
 # NFS Heat exports: <exports_dir>/heat/<car> next to Heat's shader textures (<exports_dir>/heat/shader-defaults).
 HEAT = EXPORTS / "heat"
 HEAT_VEHICLE = "audi-s5"
+HEAT_VEHICLES = ["audi-s5", "ford-gt", "mclaren-p1", "diablo-sv", "murcielago", "bmw-m3e46"]
 EXPORT_FILES = ("manifest.json", "assembly.json", "materials.json")
 # The shared parts in the exports folder (the tests set it as the shared parts folder).
 LIBRARIES = ("shader-defaults", "tire-library", "rim-library", "plate-library")
 TIMEOUT = 1200
 # Add-on files each test exercises (the whole add-on where it imports a car).
-USES = {"nodes": ["unbound_profiles.py", "unbound_materials.py", "games.py", "unbound_shader_profiles.json.gz"]}
+USES = {"nodes": ["profiles.py", "materials.py", "games.py", "unbound_shader_profiles.json.gz"]}
 
 
 def addon_files(test):
@@ -67,6 +69,8 @@ def folders(test):
         return [DATA / "Murcielago-Export", DATA / "Murcielago-Export-bare"]
     if test == "heat":
         return [HEAT / HEAT_VEHICLE, HEAT / "shader-defaults"]
+    if test.startswith("vehicle:heat/"):
+        return [EXPORTS / test.split(":", 1)[1], HEAT / "shader-defaults"]
     cars = (["murcielago", "diablo-sv"] if test in ("paint", "twocars")
             else [test.split(":", 1)[1]] if test.startswith("vehicle:") else ["murcielago"])
     return [EXPORTS / c for c in cars] + [EXPORTS / l for l in LIBRARIES]
@@ -161,7 +165,7 @@ def plan(test):
     elif test.startswith("vehicle:"):
         name = test.split(":", 1)[1]
         script = "test_vehicle.py"
-        args = ["--python", str(HERE / script), "--", str(REPO / "blender"), str(EXPORTS / name), str(OUT), name]
+        args = ["--python", str(HERE / script), "--", str(REPO / "blender"), str(EXPORTS / name), str(OUT), name.replace("/", "-")]
         data = [EXPORTS / name / f for f in EXPORT_FILES]
     else:
         raise SystemExit("unknown test " + test)
@@ -183,7 +187,7 @@ def fingerprint(test):
 def run(test):
     """Run one test in its own Blender; returns (test, passed, seconds, summary lines)."""
     _, args, _ = plan(test)
-    log = OUT / (test.replace(":", "-") + ".log")
+    log = OUT / (test.replace(":", "-").replace("/", "-") + ".log")
     if test == "existing":
         shutil.copy2(DATA / "input-merci-tires-0.5.0.blend", OUT / "work-existing.blend")
     started = time.time()
@@ -220,7 +224,7 @@ def main(argv):
         else:
             tests.append(a)
     if not tests:
-        tests = ["existing", "fresh", "nodes", "tires"] + ["plates"] * (EXPORTS / "plate-library" / "plates.json").is_file() + ["conditions", "paint", "twocars", "static"] + ["heat"] * (HEAT / HEAT_VEHICLE / "manifest.json").is_file() + ["liveries"] * (EXPORTS / "murcielago" / "liveries" / "liveries.json").is_file() + ["rims"] * (EXPORTS / "rim-library" / "rims.json").is_file() + ["vehicle:" + v for v in VEHICLES if (EXPORTS / v / "manifest.json").is_file()]
+        tests = ["existing", "fresh", "nodes", "tires"] + ["plates"] * (EXPORTS / "plate-library" / "plates.json").is_file() + ["conditions", "paint", "twocars", "static"] + ["heat"] * (HEAT / HEAT_VEHICLE / "manifest.json").is_file() + ["liveries"] * (EXPORTS / "murcielago" / "liveries" / "liveries.json").is_file() + ["rims"] * (EXPORTS / "rim-library" / "rims.json").is_file() + ["vehicle:" + v for v in VEHICLES if (EXPORTS / v / "manifest.json").is_file()] + ["vehicle:heat/" + v for v in HEAT_VEHICLES if (HEAT / v / "manifest.json").is_file()]
     if "fresh" in tests:
         # The install test always checks the current code: rebuild the ZIP first (a few seconds).
         subprocess.run([sys.executable, "-I", str(REPO / "tools" / "package_release.py")], check=True, stdout=subprocess.DEVNULL)
@@ -237,7 +241,7 @@ def main(argv):
         for future in as_completed([pool.submit(run, t) for t in todo]):
             test, passed, seconds, summary = future.result()
             ok &= passed
-            print("%-4s %-22s %4d s  %s" % ("ok" if passed else "FAIL", test, seconds, " | ".join(summary)), flush=True)
+            print("%-4s %-26s %4d s  %s" % ("ok" if passed else "FAIL", test, seconds, " | ".join(summary)), flush=True)
             if passed:
                 state[test] = {"Fingerprint": prints[test], "PassedAt": time.strftime("%Y-%m-%d %H:%M"), "Seconds": round(seconds)}
             else:

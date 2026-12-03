@@ -11,7 +11,7 @@ import json
 import math
 from pathlib import Path
 
-from . import unbound_wheels as wheels
+from . import wheels
 
 LIBRARY = "An's Garage rim library"
 STOCK = "Stock"
