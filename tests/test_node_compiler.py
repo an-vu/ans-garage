@@ -248,7 +248,7 @@ def main():
             if not prof:
                 continue
             layout = P.section_layout(section)
-            for e in P.entries_for(prof, layout, P.section_formats(section)):
+            for e in P.entries_for(prof, P.section_formats(section)):
                 key = (id(e), tuple(layout))
                 if key not in chosen and not e["Unresolved"]:
                     chosen[key] = ((st["Shader"] or {}).get("Asset"), st, e, layout)

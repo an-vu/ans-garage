@@ -2,6 +2,23 @@
 
 Older Frosty plugin history: `frosty/AnsGarage/CHANGELOG.md`.
 
+## 1.2.2
+
+The shader compiler (`tools/shader-compiler`) and the profiles it builds. Nothing changes in the sidebar.
+
+- **The compiler gives the same profiles every time.** Compiling the same shaders twice gave different results: its numeric proof (a value is folded to a constant when it has one value over thousands of random inputs) took part of its random texture values from Python's string hash, which changes with every start. One shader compiled to 2, 1 or 0 formulas depending on the run. It no longer uses that hash, and two compiles from scratch now give the same file, byte for byte.
+- **The proof no longer finds constants by chance.** A texture read at fixed coordinates had one value per proof round, so three rounds that happened to agree counted as proof. Every sample now has its own texture contents.
+- **Light lenses: "no local lights" is now stated, not found by luck.** The lens shaders' lighting loops walk the local lights around the pixel, and what they find decides between the formulas for the glass's transmittance. The profiles shipped so far held the formulas for no local lights, which the old proof reached about every second compile (the other times a lens program failed with "Transmittance depends on lighting loops", as one of the two programs of `cs_pbr_lightglassnormal_max` and of `cs_pbr_lightglassnormal_low` did in the 1.2.1 profiles). The compiler now compiles those programs for that state on purpose: the engine's light-list buffers read 0. Each such entry says so (`LocalLights`), and so does the surface evidence of every lens material built from it. 66 of the 114 glass entries; window glass doesn't read the loops. Unchecked: what the game shows with a light on a lens.
+- **Vertex programs are read correctly.** 195 of the database's 1,679 vertex programs end with a block that writes zeros to every output when the instance is hidden. The compiler read those zeros as the program's outputs, took the programs for "constant stubs" and borrowed their input routing from other layouts seen in exported cars (`known-layouts.json`). Their outputs are now the real ones: no entry is flagged as a stub or uses borrowed routing (53 and 69 entries before), and `known-layouts.json` is no longer read.
+- **Profiles:** 403 entries (506 before; the stub and borrowed-routing duplicates are gone) for the same 115 shaders and the same 475 vertex declarations, 451 of them without unresolved inputs, as before. Compile errors: 9 (19 before).
+- **`shader_profiles.json.gz` only changes when the profiles do:** no timestamp in the gzip, no compile times in the report, texture lists in name order.
+- **Compile cache:** kept per compiler version and inputs (`agnostic-cache/<key>`), so a changed compiler never reuses old results; failed shaders are tried again; results are written whole. Profiles holding a path of this machine are refused.
+- **Fixed in the evaluator:** a symbolic value divided by a constant 0 stopped the compile; `icmp eq`/`ne` and unsigned min/max compare 32-bit values (a negative literal and its unsigned form are equal).
+- Removed code nothing used (the stub fallback, the per-export compile mode, old helpers).
+- **BMW M1: every visible surface is built** (120 of 120; 116 before). The lamp housing, black trim, one lens and one plate layer were left out for "runtime inputs": their vertex programs were among the misread ones.
+- Reimport cars to get materials from the new profiles.
+- **Tests:** all 22 pass on the new profiles. The other ten test cars build every visible surface, as before, with the same counts; the node test checks 130 formulas against Cycles (126 before), 61 of them with dirt, dust and wet.
+
 ## 1.2.1
 
 - **A second car in the scene no longer takes the first car's parts.** Assembly took as source parts every object in the scene with a matching mesh, and cars share meshes (the generic tires and the single-triangle caliper are in all 11 test cars, the Brembo floating disc in 8). Importing the Diablo after the Murciélago doubled the Diablo's shared tires, discs and calipers, and moved the Murciélago's source parts into the Diablo. The same happened with rim library parts (BBS LM, Work S1 share meshes with the M3 E46's rims) and with the parts left by a cancelled import. Assembly now takes only the parts of the import that is running.

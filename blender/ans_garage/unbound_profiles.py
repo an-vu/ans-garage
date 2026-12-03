@@ -1680,17 +1680,14 @@ def section_formats(section):
     return [a["Format"] for a in section.get("VertexAttributes", []) if a["Usage"] != "Unknown"]
 
 
-def entries_for(profile, layout, formats=None):
-    """Entries serving this section: by vertex declaration (vehicle-agnostic profiles) or usage layout (schema 2)."""
+def entries_for(profile, formats):
+    """Entries serving this section: those compiled for its vertex declaration (the element formats)."""
     out = []
     for e in profile.get("Entries", []):
-        if (formats is not None and formats in e.get("Formats", [])) or layout in e.get("Layouts", []):
+        if formats in e["Formats"]:
             e.setdefault("Kind", profile.get("Kind", "gbuffer"))
             e.setdefault("Shader", profile.get("Name") or profile["Shader"])
             out.append(e)
-    if any(layout in e.get("Layouts", []) for e in out):
-        # A usage-named entry exists for this layout: it replaces element entries whose vertex programs are stubs.
-        out = [e for e in out if not e.get("StubVertexPrograms")]
     return out
 
 

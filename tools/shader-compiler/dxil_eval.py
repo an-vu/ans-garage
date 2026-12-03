@@ -108,8 +108,8 @@ def div(a, b):
         return f32(a / b)
     if a == 0: return 0.0
     if b == 1: return a
-    if is_num(b): return mul(a, f32(1.0 / b))
-    return E("div", a, b)
+    if is_num(b) and b != 0: return mul(a, f32(1.0 / b))
+    return E("div", a, b)  # also a symbolic value over 0: kept as it is, not multiplied by 1 / 0
 
 
 def _order(x):
@@ -196,7 +196,7 @@ def s32(x):
     return x - (1 << 32) if x & 0x80000000 else x
 
 
-ICMP = {"eq": lambda a, b: a == b, "ne": lambda a, b: a != b,
+ICMP = {"eq": lambda a, b: (a & 0xffffffff) == (b & 0xffffffff), "ne": lambda a, b: (a & 0xffffffff) != (b & 0xffffffff),
         "ugt": lambda a, b: (a & 0xffffffff) > (b & 0xffffffff), "uge": lambda a, b: (a & 0xffffffff) >= (b & 0xffffffff),
         "ult": lambda a, b: (a & 0xffffffff) < (b & 0xffffffff), "ule": lambda a, b: (a & 0xffffffff) <= (b & 0xffffffff),
         "sgt": lambda a, b: s32(a) > s32(b), "sge": lambda a, b: s32(a) >= s32(b),
@@ -287,10 +287,31 @@ class Program:
         self.texture_dims = {}
         for m in re.finditer(r"^;\s+texture\s+\S+\s+(\w+)\s+T\d+\s+t(\d+)", head, re.M):
             self.texture_dims[int(m.group(2))] = m.group(1)
+        self.early_out = early_out_blocks(self.blocks)
+
+
+STORE_OUTPUT = re.compile(r"storeOutput\.f32\(i32 5, i32 (\d+), i32 (\S+), i8 (\d), float (\S+)\)")
+
+
+def early_out_blocks(blocks):
+    """Blocks whose output stores are all constants, of outputs also stored on another path: the early-out of 195 vertex
+    programs in the v293 database, taken when an instance is hidden (every output 0, so its triangles are dropped).
+    Those values never reach a pixel, so they are not the program's outputs. Empty for a program that stores each
+    output once (every pixel program, and the other vertex programs)."""
+    stores = {}
+    for b, lines in blocks.items():
+        found = [m.groups() for m in (STORE_OUTPUT.search(s) for s in lines) if m]
+        if found:
+            stores[b] = found
+    if len(stores) < 2:
+        return set()
+    keys = {b: {x[:3] for x in found} for b, found in stores.items()}
+    return {b for b, found in stores.items() if all(not x[3].startswith("%") for x in found)
+            and all(any(k in keys[o] for o in keys if o != b) for k in keys[b])}
 
 
 class Evaluator:
-    def __init__(self, program, cbuffers, inputs_named=True):
+    def __init__(self, program, cbuffers):
         """cbuffers: {bind_index: {register: [x,y,z,w] with None for unknown}}"""
         self.p, self.cb = program, cbuffers
         self.v = {}
@@ -522,6 +543,8 @@ class Evaluator:
             self.v[dest] = E("in", int(sig), int(row) if is_num(row) else row, int(col))
             return
         if name == "storeOutput":
+            if self.block in self.p.early_out:
+                return  # the hidden-instance path: never reaches a pixel
             self.outputs[(int(vals[1]), int(vals[3]))] = vals[4]
             self.outputs_rows[(int(vals[1]), int(vals[2]) if is_num(vals[2]) else vals[2], int(vals[3]))] = vals[4]
             return
@@ -549,7 +572,7 @@ class Evaluator:
             elif opcode == 36: self.v[dest] = fmin(a, b)
             elif is_num(a) and is_num(b) and opcode in (37, 38, 39, 40):
                 self.v[dest] = {37: lambda: max(s32(a), s32(b)) & 0xffffffff, 38: lambda: min(s32(a), s32(b)) & 0xffffffff,
-                                39: lambda: max(a, b), 40: lambda: min(a, b)}[opcode]()
+                                39: lambda: max(a & 0xffffffff, b & 0xffffffff), 40: lambda: min(a & 0xffffffff, b & 0xffffffff)}[opcode]()
             else: self.v[dest] = E("binop%d" % opcode, a, b)
             return
         if name == "tertiary":
@@ -577,75 +600,6 @@ class Evaluator:
         if name == "legacyF16ToF32":
             self.v[dest] = E("f16tof32", vals[1]); return
         raise ValueError("Unhandled dx.op " + name)
-
-    def reach_of_block(self):
-        return True
-
-
-# ---------------------------------------------------------------- printing
-def render(roots, names=None, inline_limit=1):
-    """Render a list of (label, value) as let-bound DAG text, sharing nodes used more than once."""
-    names = names or {}
-    uses = {}
-
-    def visit(x):
-        if isinstance(x, E):
-            uses[x] = uses.get(x, 0) + 1
-            if uses[x] == 1:
-                for a in x.args:
-                    if isinstance(a, tuple):
-                        for b in a:
-                            if isinstance(b, tuple):
-                                for c in b: visit(c)
-                            else: visit(b)
-                    else:
-                        visit(a)
-    for _, v in roots:
-        visit(v)
-    lines, done = [], {}
-
-    def fmt(x, top=False):
-        if isinstance(x, bool): return str(x).lower()
-        if isinstance(x, float): return ("%.7g" % x)
-        if isinstance(x, int): return str(x)
-        if isinstance(x, tuple): return "(" + ", ".join(fmt(a) for a in x) + ")"
-        if not isinstance(x, E): return str(x)
-        if x in done: return done[x]
-        s = leaf(x)
-        if s is None:
-            a = [fmt(y) for y in x.args]
-            o = x.op
-            s = {"add": lambda: "(%s + %s)" % tuple(a), "sub": lambda: "(%s - %s)" % tuple(a),
-                 "mul": lambda: "%s*%s" % tuple(a), "div": lambda: "(%s / %s)" % tuple(a),
-                 "neg": lambda: "-" + a[0], "select": lambda: "(%s ? %s : %s)" % tuple(a),
-                 "ch": lambda: "%s.%s" % (a[0], XYZW[x.args[1]] if x.args[1] < 4 else "status"),
-                 }.get(o, lambda: "%s(%s)" % (o, ", ".join(a)))()
-        if uses.get(x, 0) > inline_limit and not top and len(s) > 12:
-            name = names.get(x) or "v%d" % x.id
-            lines.append("%s = %s" % (name, s))
-            done[x] = name
-            return name
-        return s
-
-    def leaf(x):
-        if x.op == "in":
-            return "IN%d[%s].%s" % (x.args[0], x.args[1], XYZW[x.args[2]])
-        if x.op == "cb":
-            return "cb%d[%s].%s" % (x.args[0], x.args[1] if not isinstance(x.args[1], E) else fmt(x.args[1]), XYZW[x.args[2]])
-        if x.op == "tex":
-            kind, slot, coords, extra = x.args
-            s = "%s(t%d, %s%s)" % (kind, slot, ", ".join(fmt(c) for c in coords),
-                                    "".join(", %s=%s" % (k, fmt(v)) for k, v in extra))
-            if x not in done:
-                name = names.get(x) or "s%d" % x.id
-                lines.append("%s = %s" % (name, s))
-                done[x] = name
-            return done[x]
-        return None
-    out = []
-    for label, v in roots:
-        out.append("%s = %s" % (label, fmt(v, top=True)))
-    return "\n".join(lines + [""] + out)
 
 
 def evaluate_ps(text, cbuffers):

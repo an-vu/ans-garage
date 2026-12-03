@@ -10,9 +10,11 @@ vertex declaration in the database:
 
 usage: compile_all.py <out.json> [--jobs N] [--timeout S] [shader filter ...]
        compile_all.py --worker <shader hash> <cache.json>
-Formulas only; no game bytecode or textures are written.
+Formulas only; no game bytecode or textures are written. The same compiler and inputs give the same file.
 """
+import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -27,7 +29,40 @@ sys.path.insert(0, str(HERE.parent))
 from settings import path as setting  # noqa: E402
 
 DATA = setting("shader_data_dir")  # game-derived inputs (disassembly, parsed shader database); never committed
-CACHE = DATA / "agnostic-cache"
+SOURCES = ("compile_all.py", "profile_compiler.py", "dxil_eval.py", "dag_tools.py", "build_profile.py", "make_profiles.py",
+           "analyze_ps.py")
+INPUT_FILES = ("parsed.json", "all-shader-programs.json", "default-texture-names.json")
+INPUT_FOLDERS = ("asm", "shader-defaults")
+
+
+def cache_dir():
+    """The per-shader results of this compiler on these inputs: a folder per key (the compiler's source, the input files'
+    contents, the input folders' file names, sizes and times), so a changed compiler or input never reuses a result."""
+    h = hashlib.sha256()
+    for name in SOURCES:
+        h.update((HERE / name).read_bytes())
+    for name in INPUT_FILES:
+        path = DATA / name
+        h.update(path.read_bytes() if path.is_file() else b"missing")
+    for name in INPUT_FOLDERS:
+        for path in sorted((DATA / name).rglob("*")):
+            if path.is_file():
+                st = path.stat()
+                h.update(("%s|%d|%d\n" % (path.relative_to(DATA).as_posix(), st.st_size, st.st_mtime_ns)).encode())
+    return DATA / "agnostic-cache" / h.hexdigest()[:16]
+
+
+def write_json(path, doc):
+    """Written whole or not at all (a stopped run leaves no truncated result)."""
+    tmp = Path(str(path) + ".tmp")
+    tmp.write_text(json.dumps(doc, separators=(",", ":")))
+    os.replace(tmp, path)
+
+
+def error_line(stderr):
+    """A failed worker's exception line, without this machine's paths (it goes into the shipped report)."""
+    lines = [l for l in stderr.strip().splitlines() if l.strip()]
+    return (lines[-1] if lines else "no output").replace(str(Path.home()), "~")
 
 
 def djb(name):
@@ -55,7 +90,6 @@ def worker(shader, out_path):
     import make_profiles as mp
     import profile_compiler as pc
 
-    pc.AGNOSTIC = True
     bp.PROGRAMS_FILE = "all-shader-programs.json"
     programs = bp._cached("all-shader-programs.json")
     parsed = bp._cached("parsed.json")[0]
@@ -72,9 +106,7 @@ def worker(shader, out_path):
     ext_textures = set()
     for s in programs[shader]["Solutions"]:
         ext_textures |= {t["Name"] for t in parsed["Constants"][s["PSConstants"]]["ExternalTextures"]}
-    static = {k.casefold() for k in mp.STATIC_UNDAMAGED}
-    mp.overridden_params = lambda sh, states, ext: {v["Name"] for v in ext.values() if v["Name"].casefold() not in static}
-    mp.bindings_for = lambda sh, states, root: {n: "image" for n in ext_textures}
+    mp.EXTERNAL_TEXTURES = sorted(ext_textures)
 
     sols = Counter(s["PS"] for s in programs[shader]["Solutions"])
     gbuf, fwd = [], []
@@ -89,7 +121,6 @@ def worker(shader, out_path):
         elif targets == 2 and "dx.op.discard" not in text:
             fwd.append((count, ps))
     rep = {"Programs": len(sols), "GBufferPrograms": len(gbuf), "ForwardPrograms": len(fwd)}
-    started = time.time()
     if gbuf:
         kind, entries = "gbuffer", pc.compile_entries(shader, sorted(gbuf, reverse=True), pc.compile_shader, None, None,
                                                        None, programs, parsed, layouts, rep)
@@ -102,49 +133,16 @@ def worker(shader, out_path):
         e["Formats"] = [list(decl_formats[tuple(l)]) for l in e["Layouts"]]
         del e["Layouts"]
         e["Shader"] = shader
-    # Declarations whose vertex programs are all constant stubs (skinned layouts) cannot be routed by element. For the
-    # usage layouts seen in exported vehicles (known-layouts.json), compile usage-named entries with the unanimous
-    # routing of the program's other known layouts (profile_compiler's original rule).
-    stubs = [e for e in entries if any("constant stubs" in (x.get("Evidence") or "") for x in e.get("InputEvidence", []))]
-    extra = []
-    if stubs:
-        known = {tuple(tuple(x) for x in l) for l in json.loads((DATA / "known-layouts.json").read_text())}
-        fn = pc.compile_shader if kind == "gbuffer" else pc.compile_forward
-        pc.AGNOSTIC, done = False, set()
-        for e in stubs:
-            e["StubVertexPrograms"] = True
-            for fmts in e["Formats"]:
-                for l in sorted(known):
-                    usage = tuple(u for u, _ in l)
-                    if [f for _, f in l] != fmts:
-                        continue
-                    for ps in e["Programs"]:
-                        if (ps, usage) in done:
-                            continue
-                        done.add((ps, usage))
-                        try:
-                            prof = fn(shader, ps, None, None, None, programs, parsed, known, usage)[0]
-                        except Exception as exc:
-                            rep.setdefault("Errors", []).append({"PS": ps, "Layout": list(usage), "Error": repr(exc)})
-                            continue
-                        prof.update(Programs=[ps], Layouts=[list(usage)], SolutionCount=0, Shader=shader,
-                                    Routing="vertex programs of this layout are constant stubs; unanimous routing of "
-                                            "the program's other known vertex layouts (from exported vehicles)")
-                        extra.append(prof)
-        pc.AGNOSTIC = True
-    entries += extra
-    rep["StubLayoutEntries"] = len(extra)
     entries.sort(key=lambda e: -e["SolutionCount"])
-    rep["Seconds"] = round(time.time() - started, 1)
     if not entries:
         rep["Status"] = "not_profiled"
         rep["Reason"] = "No program could be profiled" if (gbuf or fwd) else "No G-buffer or dual-source program"
     else:
         rep["Status"] = "profiled" if any(not e["Unresolved"] for e in entries) else "unresolved"
-        rep["Entries"] = [{"Programs": e["Programs"], "Declarations": len(e.get("Formats", e.get("Layouts", []))), "Nodes": len(e["Nodes"]),
+        rep["Entries"] = [{"Programs": e["Programs"], "Declarations": len(e["Formats"]), "Nodes": len(e["Nodes"]),
                            "Unresolved": e["Unresolved"][:4], "AssumedUsages": e["AssumedUsages"]} for e in entries]
     profile = {"Shader": shader, "Kind": kind, "Agnostic": True, "Entries": entries} if entries else None
-    Path(out_path).write_text(json.dumps({"Profile": profile, "Report": rep}, separators=(",", ":")))
+    write_json(out_path, {"Profile": profile, "Report": rep})
 
 
 def main(argv):
@@ -162,20 +160,29 @@ def main(argv):
     programs = json.loads((DATA / "all-shader-programs.json").read_text())
     names = known_names()
     shaders = [h for h in programs if not filters or any(f in h or f in names.get(h, "") for f in filters)]
-    CACHE.mkdir(exist_ok=True)
+    cache = cache_dir()
+    cache.mkdir(parents=True, exist_ok=True)
+    print("cache", cache, flush=True)
+
+    def done(path):
+        """A result to keep: complete, and not a failure (errors and timeouts are tried again)."""
+        try:
+            return json.loads(path.read_text())["Report"].get("Status") not in ("error", "timeout")
+        except (OSError, ValueError, KeyError):
+            return False
 
     def run(h):
-        path = CACHE / (h + ".json")
-        if path.is_file():
+        path = cache / (h + ".json")
+        if done(path):
             return h, "cached"
         t = time.time()
         try:
             r = subprocess.run([sys.executable, "-I", str(Path(__file__)), "--worker", h, str(path)],
                                capture_output=True, text=True, timeout=timeout)
             if r.returncode != 0:
-                path.write_text(json.dumps({"Profile": None, "Report": {"Status": "error", "Error": r.stderr[-2000:]}}))
+                write_json(path, {"Profile": None, "Report": {"Status": "error", "Error": error_line(r.stderr)}})
         except subprocess.TimeoutExpired:
-            path.write_text(json.dumps({"Profile": None, "Report": {"Status": "timeout", "Seconds": timeout}}))
+            write_json(path, {"Profile": None, "Report": {"Status": "timeout", "Seconds": timeout}})
         return h, "%.0fs" % (time.time() - t)
 
     with ThreadPoolExecutor(jobs) as pool:
@@ -188,7 +195,7 @@ def main(argv):
     states = (parsed[0] if isinstance(parsed, list) else parsed)["States"]
     profiles, report = {}, {}
     for h in programs:
-        path = CACHE / (h + ".json")
+        path = cache / (h + ".json")
         if not path.is_file():
             continue
         r = json.loads(path.read_text())
@@ -210,7 +217,11 @@ def main(argv):
                                      "evaluation with parameters symbolic; one entry per program/vertex-declaration result)",
            "DatabaseSHA256": pc.DB_SHA256, "Keys": "DJB2-xor hash of the lower-case shader asset name",
            "Profiles": profiles, "Report": report}
-    out.write_text(json.dumps(doc, separators=(",", ":")))
+    text = json.dumps(doc, separators=(",", ":"))
+    home = str(Path.home())
+    if any(h in text for h in (home, home.replace("\\", "/"), json.dumps(home)[1:-1])):
+        raise SystemExit("not written: the profiles hold a path of this machine (%s)" % home)
+    out.write_text(text)
     print("wrote", out, out.stat().st_size, Counter(r.get("Status") for r in report.values()))
 
 

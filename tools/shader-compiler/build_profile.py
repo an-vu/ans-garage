@@ -40,31 +40,6 @@ def uniform_texture_value(path, srgb):
         v[:3] = srgb_to_linear(v[:3])
     return [float(x) for x in v]
 
-
-def find_normal(expr):
-    """(a,b,c) where expr contains a*rsqrt(a*a+b*b+c*c)."""
-    for x in dt.topo([expr]):
-        if x.op == "rsqrt":
-            s = x.args[0]
-            terms = []
-            stack = [s]
-            while stack:
-                t = stack.pop()
-                if isinstance(t, E) and t.op == "add":
-                    stack.extend(t.args)
-                else:
-                    terms.append(t)
-            sq = [t.args[0] for t in terms if isinstance(t, E) and t.op == "mul" and t.args[0] is t.args[1]]
-            if len(sq) == 3 and len(terms) == 3:
-                return x, sq
-    return None, None
-
-
-def axis_order(expr, rs, comps):
-    """Return comps reordered as x,y,z using the RT0.x/RT0.y default branch (encoding writes x from comp a)."""
-    return comps
-
-
 def extract_smoothness(expr):
     """RT0.z = 0.5 + select(c, 0.001466276 + k*S, -0.001466276 - k*S), k = 0.4980469 (sign bit of the normal)."""
     k, eps = 0.4980469, 0.001466276
@@ -105,44 +80,6 @@ def quantized(expr):
     walk(expr, 0)
     return out
 
-
-def leaf_name(x, bind, params):
-    if x.op == "in":
-        return "IN%d.%d.%s" % (x.args[0], x.args[1], dx.XYZW[x.args[2]])
-    if x.op == "cb":
-        b, reg, c, kind = x.args
-        if b == bind and is_num(reg) and reg in params:
-            return "P:%s.%s" % (params[reg], dx.XYZW[c])
-        return "V:cb%d.%s.%s" % (b, reg, dx.XYZW[c])
-    raise ValueError(x.op)
-
-
-def serialize(roots, bind, params):
-    nodes, ids = [], {}
-
-    def ref(v):
-        if isinstance(v, bool): return {"b": v}
-        if is_num(v): return {"c": float(v)} if isinstance(v, float) else {"i": int(v)}
-        if isinstance(v, tuple): return {"t": [ref(a) for a in v]}
-        return {"n": ids[v]}
-    for x in dt.topo([v for _, v in roots]):
-        if x.op in ("in", "cb"):
-            rec = {"op": "leaf", "name": leaf_name(x, bind, params)}
-        elif x.op == "tex":
-            kind, slot, coords, extra = x.args
-            rec = {"op": "tex", "kind": kind, "slot": slot, "coords": [ref(c) for c in coords],
-                   "extra": {k: ref(v) for k, v in extra}}
-        elif x.op == "ch":
-            rec = {"op": "ch", "args": [ref(x.args[0]), {"i": x.args[1]}]}
-        elif x.op == "lookup":
-            rec = {"op": "lookup", "table": dt.LOOKUPS[x.args[0]], "args": [ref(x.args[1])]}
-        else:
-            rec = {"op": x.op, "args": [ref(a) for a in x.args]}
-        ids[x] = len(nodes)
-        nodes.append(rec)
-    return {"nodes": nodes, "outputs": {l: ref(v) for l, v in roots}}
-
-
 # Program table keyed by shader: vehicle-shader-programs.json (asset names, one export) or all-shader-programs.json
 # (name hashes, whole database).
 PROGRAMS_FILE = "vehicle-shader-programs.json"
@@ -155,9 +92,14 @@ def _cached(name):
     return _CACHE[name]
 
 
+NO_LOCAL_LIGHTS = "engine light-list buffer read as empty (static state: no local lights in the pixel's cluster)"
+
+
 def build(shader, ps, material_paths, exposed, overrides=None, bound=None, uniform_ok=True, verbose=True, targets=None,
-          extra_cb=None):
-    """bound: {texture parameter name: decoded uniform value or 'image'} as bound by the materials."""
+          extra_cb=None, no_local_lights=False):
+    """bound: {texture parameter name: decoded uniform value or 'image'} as bound by the materials.
+    no_local_lights: the engine buffers the program loads from (the light cluster lookup, light lists and their counts:
+    resources the shader database doesn't describe) read 0, so no light is found in the pixel's cluster."""
     parsed = _cached("parsed.json")[0]
     programs = _cached(PROGRAMS_FILE)
     defaults_root = DATA / "shader-defaults"
@@ -202,6 +144,13 @@ def build(shader, ps, material_paths, exposed, overrides=None, bound=None, unifo
             slot_info[s.args[1]] = {"Slot": s.args[1], "Dim": prog.texture_dims.get(s.args[1]), "Parameter": None,
                                     "ParameterKey": None, "DefaultHash": None, "DefaultAsset": None,
                                     "Runtime": "Undescribed engine resource (instance data buffer)"}
+            if no_local_lights:
+                assumptions.append({"Slot": s.args[1], "Parameter": None, "Asset": None, "Value": [0, 0, 0, 0],
+                                    "Reason": NO_LOCAL_LIGHTS})
+        if no_local_lights and slot_info[s.args[1]].get("Runtime") and s.args[0] in ("bufferLoad", "textureLoad"):
+            for k in range(4):
+                subst[E("ch", s, k)] = 0
+        if slot_info[s.args[1]].get("Runtime"):
             continue
         info = slot_info[s.args[1]]
         value, why = None, None
@@ -234,26 +183,3 @@ def build(shader, ps, material_paths, exposed, overrides=None, bound=None, unifo
         print("max |full - simplified| per output (after exact substitutions):", {k: v for k, v in check.items() if v[0] > 1e-5})
     return {"prog": prog, "consts": consts, "bind": bind, "params": params, "roots": simplified, "full": full,
             "slots": slot_info, "assumptions": assumptions, "check": check, "exposed": unknown}
-
-
-def semantic(result):
-    r = dict(result["roots"])
-    out = {}
-    rs, comps = find_normal(r["RT0.x"])
-    if comps:
-        out["Normal"] = comps
-    s = extract_smoothness(r["RT0.z"])
-    if s is not None:
-        out["Smoothness"] = s
-    out["BaseColor"] = [r["RT1.x"], r["RT1.y"], r["RT1.z"]]
-    out["Occlusion_RT1w"] = r["RT1.w"]
-    out["RT2"] = [r["RT2.x"], r["RT2.y"], r["RT2.z"], r["RT2.w"]]
-    out["Metallic"] = r["RT2.y"]
-    if "RT3.x" in r:
-        out["Emissive"] = [r["RT3.x"], r["RT3.y"], r["RT3.z"]]
-    if "RT4.x" in r:
-        out["RT4"] = {k: quantized(r[k]) for k in ("RT4.x", "RT4.y", "RT4.z", "RT4.w")}
-        _, cn = find_normal(r["RT4.z"])
-        if cn:
-            out["CoatNormal"] = cn
-    return out

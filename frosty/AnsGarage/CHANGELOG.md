@@ -1,3 +1,7 @@
+# 1.2.2
+
+- No changes; version kept in step with An's Garage for Blender 1.2.2.
+
 # 1.2.1
 
 - **Export shared parts into the same folder again works for tires and rims.** A part already there stopped the move into place, so every tire and rim failed and `tires.json` / `rims.json` weren't rewritten. Parts already there are replaced.

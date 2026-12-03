@@ -1,15 +1,11 @@
-"""Evaluate one shader's pixel program at source defaults (+ optional overrides).
-
-usage: analyze_ps.py <parsed.json> <programs.json> <asm dir> <shader asset> <PS guid> [Name=x,y,z,w ...]
-"""
+"""A shader's pixel program evaluated at its source defaults (+ optional overrides): its constants, its external
+cbuffer and the evaluator run, for build_profile.py."""
 import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import dxil_eval as dx
-
-ASM = None
 
 
 def constants_for(parsed, programs, shader, ps):
@@ -44,15 +40,6 @@ def external_cbuffer(text, consts, overrides=None, unknown=()):
     if len(candidates) != 1:
         raise ValueError("Cannot identify external cbuffer: sizes %s binds %s need %d" % (sizes, binds, need))
     return int(candidates[0]), regs
-
-
-def texture_names(consts):
-    names = {t["Index"]: "default#%d" % t["Hash"] for t in consts["Textures"]}
-    for t in consts["ExternalTextures"]:
-        names[t["Index"]] = t["Name"] + (("(default#%d)" % next(x["Hash"] for x in consts["Textures"] if x["Index"] == t["Index"]))
-                                         if any(x["Index"] == t["Index"] for x in consts["Textures"]) else "")
-    return names
-
 
 def run(parsed, programs, asmdir, shader, ps, overrides=None, unknown=(), extra_cb=None):
     text = (Path(asmdir) / (ps + ".asm")).read_text()

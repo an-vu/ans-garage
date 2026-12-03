@@ -319,7 +319,7 @@ def profile_slot(obj, index, slot, material, state, export_path, documents, basi
     section = next(s for s in mesh["Sections"] if str(s["SectionIndex"]) == str(obj.get("unbound_section_index")))
     layout = P.section_layout(section)
     formats = P.section_formats(section)
-    candidates = P.entries_for(profile, layout, formats)
+    candidates = P.entries_for(profile, formats)
     if not candidates:
         report["Unsupported"].append({"Object": obj.name, "Slot": index, "Shader": state.get("Shader"),
                                       "Reason": "No compiled program for vertex layout " + "/".join(layout)})

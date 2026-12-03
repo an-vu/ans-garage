@@ -9,7 +9,6 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
 sys.setrecursionlimit(100000)
@@ -28,12 +27,10 @@ from settings import path as setting  # noqa: E402
 DATA = setting("shader_data_dir")  # game-derived inputs (disassembly, parsed shader database); never committed
 DB_SHA256 = "db8ac19bb35c4cc8dd9a19e06c0dade4e74e3972d1f653a47b8a996ec6572096"
 FMT = {3: "Float3", 4: "Float4", 6: "Half2", 8: "Half4", 13: "UByte4N", 19: "Short2N", 23: "UShort4", 25: "UShort4N"}
-RUNTIME_KEYS = set()  # parameter keys bound to runtime vehicle customization
 VIEW_BIND = 2  # per-view constants (3744 bytes) in these programs
-# Vehicle-agnostic mode (compile_all.py): layouts are the database's vertex declarations, inputs are named by
-# declaration element ("Elem<i>.<component>") and mapped to usages per mesh section in the add-on. Element roles the
-# routing heuristics rely on (Pos at element 0, a Half4 position delta) are recorded per entry as AssumedUsages.
-AGNOSTIC = False
+# Layouts are the database's vertex declarations: inputs are named by declaration element ("Elem<i>.<component>") and
+# mapped to usages per mesh section in the add-on. Element roles the routing heuristics rely on (Pos at element 0, a
+# Half4 position delta) are recorded per entry as AssumedUsages.
 ASSUMED = {}
 # Vertex outputs the pattern rules can't name, identified numerically: (vertex program, output row, column) -> semantic.
 # e797477f and c3873ad2 (caliper badge): row 1 = normalize(spin rotation about X of the object normal), so .x is the
@@ -46,15 +43,23 @@ VIEW_SEMANTICS = {(41, 0): "CameraPos.x", (41, 1): "CameraPos.y", (41, 2): "Came
 
 # ------------------------------------------------------------------ vertex program routing
 def vs_listing(vs):
+    """(definitions, {(row, col): value stored to output signature 1}). The stores of the program's early-out block
+    (dx.early_out_blocks: a hidden instance) are not its outputs and are left out."""
     text = (DATA / "asm" / (vs + ".asm")).read_text()
     defs = {}
     for line in text.splitlines():
         m = re.match(r"\s+(%\d+) = (.*?)(\s+;.*)?$", line)
         if m:
             defs[m.group(1)] = m.group(2)
+    prog = dx.Program(text)
     stores = {}
-    for m in re.finditer(r"storeOutput\.f32\(i32 5, i32 1, i32 (\d+), i8 (\d), float (\S+)\)", text):
-        stores[(int(m.group(1)), int(m.group(2)))] = m.group(3)
+    for block in prog.order:
+        if block in prog.early_out:
+            continue
+        for line in prog.blocks[block]:
+            m = dx.STORE_OUTPUT.search(line)
+            if m and m.group(1) == "1" and m.group(2).isdigit():
+                stores[(int(m.group(2)), int(m.group(3)))] = m.group(4)
     return defs, stores
 
 
@@ -147,16 +152,6 @@ def view_fade(defs, v):
         return False
     inner = re.findall(r"%\d+", defs[m.group(1)])
     return any("dot4" in defs.get(x, "") for x in inner)
-
-
-def layouts_from(doc):
-    out = set()
-    for mesh in doc["Meshes"]:
-        for s in mesh["Sections"]:
-            attrs = tuple((a["Usage"], a["Format"]) for a in s.get("VertexAttributes", []) if a["Usage"] != "Unknown")
-            if attrs:
-                out.add(attrs)
-    return out
 
 
 PARSED = {}
@@ -274,10 +269,6 @@ def ps_input_semantics(shader, ps, programs, layouts, frame_rows, layout=None):
                 u, k = usage[int(m.group(1))], int(m.group(2))
                 if u.startswith("Elem"):
                     sem = u.split(":")[0] + "." + str(k)
-                elif u.startswith("TexCoord"):
-                    sem = u + "." + "uv??"[k]
-                elif u.startswith("Color"):
-                    sem = u + "." + "rgba"[k]
                 elif u == "Pos":
                     sem = "ObjectPos." + "xyzw"[k]
                 else:
@@ -295,9 +286,8 @@ def ps_input_semantics(shader, ps, programs, layouts, frame_rows, layout=None):
             else:
                 el, buf = slice_info(defs, v)
                 names = {usage[e] if e < len(usage) else "SV_InstanceID" for e in el}
-                if AGNOSTIC:
-                    deltas = {e for e in el if e < len(usage) and usage[e].endswith(":Half4")}
-                    names = {"Delta" if n.endswith(":Half4") else n for n in names}
+                deltas = {e for e in el if e < len(usage) and usage[e].endswith(":Half4")}
+                names = {"Delta" if n.endswith(":Half4") else n for n in names}
                 pos_kind = position_kind(defs, v, usage) if col < 3 else None
                 if pos_kind:
                     sem = pos_kind + "." + "xyzw"[col]
@@ -307,26 +297,19 @@ def ps_input_semantics(shader, ps, programs, layouts, frame_rows, layout=None):
                     sem = "?WorldPos." + "xyzw"[col]  # tentative: skinning also reads buffers
                 elif "Pos" in names and not buf and names <= {"Pos", "Delta", "SV_InstanceID"} and col < 3:
                     sem = "?ObjectPos." + "xyzw"[col]
-                    if AGNOSTIC:
-                        ASSUMED.update({str(e): "Delta" for e in deltas})
+                    ASSUMED.update({str(e): "Delta" for e in deltas})
                 elif names <= {"SV_InstanceID"} and buf and re.match(r"extractvalue %dx\.types\.ResRet\.f32 %\d+, \d", d):
                     sem = "ObjectOrigin." + "xyzw"[col]
                 else:
                     sem = "Computed"
-            if AGNOSTIC and sem.lstrip("?").startswith(("ObjectPos", "WorldPos")):
+            if sem.lstrip("?").startswith(("ObjectPos", "WorldPos")):
                 ASSUMED["0"] = "Pos"
             found[(row, col)].add(sem)
         evidence.append({"VS": s["VS"], "Layout": list(usage)})
-    if layout is not None and real == 0 and AGNOSTIC:
-        # Constant-stub vertex programs only; other declarations' routing cannot be transferred without usages.
-        return {}, [{"Evidence": "layout's vertex programs are constant stubs; routing unknown", "Layout": list(layout)}]
     if layout is not None and real == 0:
-        # Every vertex program paired for this layout is a constant-output stub (skinned layouts in this DB):
-        # use the routing of the real vertex programs, but only where they agree unanimously.
-        merged, evidence = ps_input_semantics(shader, ps, programs, layouts, frame_rows, None)
-        merged = {k: v for k, v in merged.items() if len(v) == 1}
-        return merged, [{"Evidence": "layout's vertex programs are constant stubs; unanimous routing of the other "
-                                     "layouts used", "Layout": list(layout)}] + evidence
+        # No vertex program of this layout writes anything but constants (none in the v293 database): its inputs stay
+        # unnamed, so the entry is unresolved.
+        return {}, [{"Evidence": "layout's vertex programs write constants only; routing unknown", "Layout": list(layout)}]
     merged = {}
     for key, names in found.items():
         definitive = {n for n in names if not n.startswith("?")}
@@ -514,7 +497,7 @@ class Serializer:
 def compile_shader(shader, ps, doc, states, root, programs, parsed, layouts, layout=None):
     consts, sol = ap.constants_for(parsed, programs, shader, ps)
     ext = {v["Name"].casefold(): v for v in consts["ExternalValues"]}
-    exposed = mp.overridden_params(shader, states, ext) | {n for n in mp.RUNTIME_EXPOSED if n.casefold() in ext}         | {v["Name"] for v in ext.values() if v["ParameterKey"].casefold() in RUNTIME_KEYS}
+    exposed = mp.overridden_params(shader, states, ext) | {n for n in mp.RUNTIME_EXPOSED if n.casefold() in ext}
     bound = mp.bindings_for(shader, states, root)
     static = {k: v for k, v in mp.STATIC_UNDAMAGED.items() if k.casefold() in ext}
     ASSUMED.clear()
@@ -581,26 +564,6 @@ def compile_shader(shader, ps, doc, states, root, programs, parsed, layouts, lay
     }, res, roots, out
 
 
-ENGINE_ZERO_MAX_EFFECT = 0.1
-
-
-def engine_constants(roots, external_bind, view_bind=2):
-    return [x for x in dt.topo([v for _, v in roots]) if x.op == "cb" and x.args[0] not in (external_bind, view_bind)]
-
-
-def engine_effect(roots, engine, n=20000):
-    """Max |output(c) - output(0)| for engine constants c in {0.25, 1, 4} on shared continuous random inputs."""
-    worst = 0.0
-    zero = set(engine)
-    for value in (0.25, 1.0, 4.0):
-        a = dt.evaluate([v for _, v in roots], dt.random_leaf_factory(n, np.random.default_rng(5), [(lambda x: x in zero, 0.0)], True), n)
-        b = dt.evaluate([v for _, v in roots], dt.random_leaf_factory(n, np.random.default_rng(5), [(lambda x: x in zero, value)], True), n)
-        for _, v in roots:
-            d = np.abs(np.asarray(dt._get(v, a, n), dtype=float) - np.asarray(dt._get(v, b, n), dtype=float))
-            worst = max(worst, float(np.nanmax(d)) if np.isfinite(d).any() else 0.0)
-    return worst
-
-
 def mul_factors(x):
     """Multiplicative factors of x (through saturate is NOT allowed; caller strips it)."""
     if isinstance(x, E) and x.op == "mul":
@@ -612,19 +575,32 @@ def compile_forward(shader, ps, doc, states, root, programs, parsed, layouts, la
     """Dual-source forward glass: target 1 is the per-channel transmittance, computed before lighting."""
     consts, sol = ap.constants_for(parsed, programs, shader, ps)
     ext = {v["Name"].casefold(): v for v in consts["ExternalValues"]}
-    exposed = mp.overridden_params(shader, states, ext) | {n for n in mp.RUNTIME_EXPOSED if n.casefold() in ext}         | {v["Name"] for v in ext.values() if v["ParameterKey"].casefold() in RUNTIME_KEYS}
+    exposed = mp.overridden_params(shader, states, ext) | {n for n in mp.RUNTIME_EXPOSED if n.casefold() in ext}
     bound = mp.bindings_for(shader, states, root)
-    dx.OPAQUE_LOOPS = True
     ASSUMED.clear()
+    static = {k: v for k, v in mp.STATIC_UNDAMAGED.items() if k.casefold() in ext}
+
+    def build(no_local_lights):
+        return bp.build(shader, ps, None, sorted(exposed), overrides=static, bound=bound, verbose=False, targets={1},
+                        no_local_lights=no_local_lights)
+
+    def reads_loops(res):
+        return any(x.op in ("loopcarried", "backedge") for x in dt.topo([v for _, v in res["roots"]]))
+
+    dx.OPAQUE_LOOPS = True
     try:
-        static = {k: v for k, v in mp.STATIC_UNDAMAGED.items() if k.casefold() in ext}
-        res = bp.build(shader, ps, None, sorted(exposed), overrides=static, bound=bound, verbose=False, targets={1})
+        res = build(False)
+        local_lights = reads_loops(res)
+        if local_lights:
+            # The forward lighting loops walk the local lights of the pixel's cluster (cluster lookup, light list and
+            # count, all engine buffers), and what they find decides between the transmittance's formulas. Static
+            # state: no local lights, i.e. those buffers read 0. Recorded in the entry (FoldedSlots, LocalLights).
+            res = build(True)
     finally:
         dx.OPAQUE_LOOPS = False
     roots = res["roots"]
-    for x in dt.topo([v for _, v in roots]):
-        if x.op in ("loopcarried", "backedge"):
-            raise ValueError("Transmittance depends on lighting loops")
+    if reads_loops(res):
+        raise ValueError("Transmittance depends on lighting loops")
     frame = frame_rows_of(res["full"]) or frame_rows_of(roots)
     roots = lower_rowdots(roots, frame)
     sem_in, vs_evidence = ps_input_semantics(shader, ps, programs, layouts, frame, layout)
@@ -653,26 +629,13 @@ def compile_forward(shader, ps, doc, states, root, programs, parsed, layouts, la
         "Slots": {str(i): slot_table[i] for i in used_slots}, "FoldedSlots": res["assumptions"],
         "BoundAtProfileBuild": bound, "FrameRows": sorted(frame), "InputEvidence": vs_evidence[:6],
         "StaticOverrides": static,
+        "LocalLights": "none (static state; the transmittance reads the lighting loops)" if local_lights else None,
         "Nodes": ser.nodes, "Outputs": outputs, "Unresolved": sorted(ser.unresolved),
         "ConditionalInputs": sorted(unresolved_inputs | ser.engine),
         "AssumedUsages": dict(ASSUMED),
         "Verification": {"FullNodes": dt.count(res["full"]), "SimplifiedNodes": len(ser.nodes),
                          "MaxAbsDifference": {k: v[0] for k, v in res["check"].items()}},
     }, res, roots, out
-
-
-def equivalent(a_out, b_out, n=8000):
-    """Numerically compare two variants' semantic outputs (shared leaf semantics)."""
-    ra = [(k + str(i), x) for k, v in a_out.items() for i, x in enumerate(v if isinstance(v, list) else [v]) if k != "ShadingId"]
-    rb = [(k + str(i), x) for k, v in b_out.items() for i, x in enumerate(v if isinstance(v, list) else [v]) if k != "ShadingId"]
-    if [l for l, _ in ra] != [l for l, _ in rb]:
-        return {"labels": "differ"}
-    diff = dt.compare(ra, rb, n=n)
-    return {k: v[0] for k, v in diff.items() if v[0] > 1e-4}
-
-
-CONNECTED = ("BaseColor", "Metallic", "Smoothness", "Normal", "CoatSmoothness", "CoatNormal", "RT2.x",
-             "Discard", "Transmittance", "Reflectance")
 
 
 def entry_key(prof):
