@@ -27,15 +27,19 @@ def lookups(program):
 
 def pixel_kind(text):
     """What a pixel program draws: "gbuffer" (four or more render targets), "forward" (dual-source glass: colour in
-    target 0, per-channel transmittance in target 1, no discard) or None.
+    target 0, per-channel transmittance in target 1, no discard), "lit" (NFS Heat: lit colour and opacity in target 0,
+    and target 2, no discard; a surface only when lit_surface finds its material conversion) or None.
     Unbound's glass programs write two targets. Heat's write targets 0 and 1, or 0, 1 and 2 (the light lenses; what
-    target 2 holds is unchecked); its programs that write only 0 and 2 are not glass."""
+    target 2 holds is unchecked). Heat's lit programs write depth, 0, 1 and the opacity to target 2 (read in the
+    grille programs; what the target is for is unchecked)."""
     if d3d11():
         head = text.split("ps_5_0")[0].split("Output signature")[-1]
         targets = {int(n) for n in re.findall(r"^// SV_Target\s+(\d+)", head, re.M)}
         if len(targets) >= 4:
             return "gbuffer"
-        return "forward" if {0, 1} <= targets and not re.search(r"^\s*discard_n?z\b", text, re.M) else None
+        if re.search(r"^\s*discard_n?z\b", text, re.M):
+            return None
+        return "forward" if {0, 1} <= targets else "lit" if targets == {0, 2} else None
     targets = len(re.findall(r"^; SV_Target\s+\d+\s+xyzw", text.split("define void")[0], re.M))
     if targets >= 4:
         return "gbuffer"

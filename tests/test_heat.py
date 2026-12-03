@@ -21,12 +21,11 @@ assert Path(addon.__file__).resolve().parent.parent == addon_parent.resolve(), a
 addon.register()
 P = addon.surfaces_module().profiles_module()
 checks = []
-# What Heat's shaders leave unbuilt for now, by reason (see docs/development-notes.md, NFS Heat). Anything else fails.
+# What is left unbuilt for now, by reason (see docs/development-notes.md, NFS Heat). Anything else fails.
 # The factory wheels' hidden source parts aren't on a wheel (their four mounted copies are built).
 # The one permutation tie left is a hidden prop mesh (SH_MeshP_Tintable: two programs that differ in smoothness);
 # a tie on a light lens (transmittance) fails.
-KNOWN_GAPS = ("No G-buffer or dual-source program", "Permutations disagree for this vertex layout (Smoothness)",
-              "Not mounted on an assembled wheel")
+KNOWN_GAPS = ("Permutations disagree for this vertex layout (Smoothness)", "Not mounted on an assembled wheel")
 
 
 def check(name, ok, detail=None):
@@ -57,7 +56,26 @@ reasons = Counter((u.get("Reason") or u.get("Issue") or "?") for u in report["Un
 unknown = {r: n for r, n in reasons.items() if not r.startswith(KNOWN_GAPS)}
 check("Nothing unbuilt beyond the known gaps", not unknown, {"Unknown": unknown, "Known": {r[:60]: n for r, n in reasons.items() if r not in unknown}})
 shown, done = addon.visible_surfaces(root, ttl=0.0)
-check("Visible surfaces built, the known gaps aside", shown and done >= shown - sum(reasons.values()), {"Shown": shown, "Built": done})
+check("Every visible surface built", shown and done == shown, {"Shown": shown, "Built": done})
+
+# Grilles: NFS Heat lights them in their own programs; built from the surface values of the program's material conversion.
+lit = [m for m in built if m["unbound_surface_profile"] == "unbound-compiled-forward-lit-v1"]
+lit_evidence = [json.loads(m["unbound_surface_evidence_json"]) for m in lit]
+
+
+def linked(material):
+    """Names of the linked inputs of the material's Principled shader."""
+    bsdf = next(n for n in material.node_tree.nodes if n.type == "BSDF_PRINCIPLED" and n.outputs[0].is_linked)
+    return {s.name for s in bsdf.inputs if s.is_linked}
+
+
+check("Grilles built from their lit programs: colour, metalness, roughness, opacity and specular level",
+      lit and all({"Base Color", "Metallic", "Roughness", "Alpha", "Specular IOR Level"} <= linked(m) for m in lit),
+      {"Materials": len(lit), "Shaders": sorted({e["Shader"].rsplit("/", 1)[-1] for e in lit_evidence})})
+unchecked = [e["EngineConstantAssumption"] for e in lit_evidence if e.get("EngineConstantAssumption", {}).get("Unchecked")]
+check("Grille metalness: the engine constant taken from NFS Unbound is marked unchecked",
+      unchecked and all(a["Values"] == {"cb0[1].x": 1.0} for a in unchecked)
+      and "Grilles are built from the surface values" in text, {"Materials": len(unchecked)})
 check("No shader group carries the other game's name", not any(
     g.name.startswith("Unbound | CS_") or g.name.startswith("Unbound | cs_") for g in bpy.data.node_groups))
 

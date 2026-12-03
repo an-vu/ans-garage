@@ -17,6 +17,7 @@ import build_profile as bp
 import dag_tools as dt
 import dxil_eval as dx
 import games
+import lit_surface as ls
 import make_profiles as mp
 import reader
 from dxil_eval import E, is_num
@@ -787,6 +788,56 @@ def compile_forward(shader, ps, doc, states, root, programs, parsed, layouts, la
     }, res, roots, out
 
 
+def compile_lit(shader, ps, doc, states, root, programs, parsed, layouts, layout=None):
+    """Forward-lit surface (NFS Heat's Max and High grilles): the surface values found in the lit program by its
+    material conversion (lit_surface), and target 0's alpha as the opacity. All are computed before the lighting."""
+    consts, sol = ap.constants_for(parsed, programs, shader, ps)
+    ext = {v["Name"].casefold(): v for v in consts["ExternalValues"]}
+    exposed = mp.overridden_params(shader, states, ext) | {n for n in mp.RUNTIME_EXPOSED if n.casefold() in ext}
+    bound = mp.bindings_for(shader, states, root)
+    ASSUMED.clear()
+    static = {k: v for k, v in mp.STATIC_UNDAMAGED.items() if k.casefold() in ext}
+    dx.OPAQUE_LOOPS = True
+    try:
+        res = bp.build(shader, ps, None, sorted(exposed), overrides=static, bound=bound, verbose=False, targets={0},
+                       select=ls.surface)
+    finally:
+        dx.OPAQUE_LOOPS = False
+    roots = res["roots"]
+    if any(x.op in ("loopcarried", "backedge") for x in dt.topo([v for _, v in roots])):
+        raise ValueError("Surface values depend on lighting loops")
+    frame = frame_rows_of(res["full"]) or frame_rows_of(roots)
+    roots = lower_rowdots(roots, frame)
+    sem_in, vs_evidence = ps_input_semantics(shader, ps, programs, layouts, frame, layout)
+    roots, unresolved_inputs = name_inputs(roots, sem_in, frame)
+    r = dict(roots)
+    out = {"BaseColor": [r["BaseColor.x"], r["BaseColor.y"], r["BaseColor.z"]], "Metallic": r["Metallic"],
+           "SpecularF0": r["SpecularF0"], "Smoothness": r["Smoothness"],
+           "Normal": [r["Normal.x"], r["Normal.y"], r["Normal.z"]], "Opacity": r["Opacity"]}
+    params = {v["Index"] - 1 - consts.get("ValueStart", 0): v for v in consts["ExternalValues"] if v["Name"] in res["exposed"]}
+    slot_table = {i: {**info, "Folded": next((a for a in res["assumptions"] if a["Slot"] == i), None)}
+                  for i, info in res["slots"].items()}
+    ser = Serializer(res["bind"], params, sem_in, slot_table)
+    outputs = {k: [ser.ref(x) for x in v] if isinstance(v, list) else ser.ref(v) for k, v in out.items()}
+    used_slots = sorted({n["slot"] for n in ser.nodes if n["op"] == "tex"})
+    used_inputs = {n["name"] for n in ser.nodes if n["op"] == "input"}
+    unresolved_inputs = {u for u in unresolved_inputs if "Unresolved:" + u in used_inputs}
+    return {
+        "Shader": shader, "PS": ps, "Kind": "forward_lit", "Targets": 2, "SolutionCount": None,
+        "Externals": [{"Name": v["Name"], "Key": v["ParameterKey"], "Index": v["Index"], "Width": v["Width"],
+                       "Type": v["Type"], "Default": v["Value"], "Exposed": v["Name"] in res["exposed"]}
+                      for v in consts["ExternalValues"]],
+        "Slots": {str(i): slot_table[i] for i in used_slots}, "FoldedSlots": res["assumptions"],
+        "BoundAtProfileBuild": bound, "FrameRows": sorted(frame), "InputEvidence": vs_evidence[:6],
+        "StaticOverrides": static,
+        "Nodes": ser.nodes, "Outputs": outputs, "Unresolved": sorted(ser.unresolved),
+        "ConditionalInputs": sorted(unresolved_inputs | ser.engine),
+        "AssumedUsages": dict(ASSUMED),
+        "Verification": {"FullNodes": dt.count(res["full"]), "SimplifiedNodes": len(ser.nodes),
+                         "MaxAbsDifference": {k: v[0] for k, v in res["check"].items()}},
+    }, res, roots, out
+
+
 def entry_key(prof):
     return hashlib.sha256(json.dumps([prof["Nodes"], prof["Outputs"]], sort_keys=True).encode()).hexdigest()
 
@@ -798,6 +849,10 @@ def compile_entries(shader, candidates, compile_fn, doc, states, root, programs,
         for layout, solutions in sorted(program_layouts(shader, ps, programs, layouts).items(), key=lambda x: -x[1]):
             try:
                 prof, res, roots, sem = compile_fn(shader, ps, doc, states, root, programs, parsed, layouts, layout)
+            except ls.NotRecognized as exc:
+                # Not a failure: a lit program that is no surface (an effect, a flare).
+                report.setdefault("Unrecognized", {})[ps] = str(exc)
+                break
             except Exception as exc:
                 report.setdefault("Errors", []).append({"PS": ps, "Layout": list(layout), "Error": repr(exc)})
                 print(shader, ps[:8], "ERROR", repr(exc))

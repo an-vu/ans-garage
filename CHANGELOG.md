@@ -2,6 +2,31 @@
 
 Older Frosty plugin history: `frosty/AnsGarage/CHANGELOG.md`.
 
+## 1.4.0
+
+Grilles of NFS Heat cars. NFS Unbound is unchanged: its profiles, recompiled with this compiler, are byte-identical.
+
+- **NFS Heat grilles are built.** Heat lights its Max and High grilles in their own pixel programs (blended, no G-buffer outputs), so there was no surface formula to read. The surface values are still in those programs, as the inputs of the engine's material conversion, which each of them computes before its lighting:
+  - diffuse = base colour × (1 − metallic);
+  - f0 = lerp(0.16 × reflectance², base colour, metallic), f90 = saturate(50 × dot(f0, 0.33));
+  - diffuse energy = lerp(1, 1/1.51, 1 − smoothness).
+- **`tools/shader-compiler/lit_surface.py`** finds the nodes that satisfy these equations, numerically, in the program's own formula graph: base colour, metallic, the dielectric f0, smoothness, the shading normal (the one normalized product with the tangent frame) and the opacity (target 0's alpha). Each has to be found exactly once; then they go through the usual simplification and proof (`compile_lit`, kind `forward_lit`). Only the full program of each pair is read (state bit 9 clear, as for glass); the reduced ones leave the conversion out.
+- **Six shaders compile this way:** `CS_PBR_Grille_Max`, `CS_PBR_GrilleA_Max`, `CS_PBR_GrilleB_Max`, `CS_PBR_GrilleC_Max`, `CS_PBR_GrilleA_High`, `CS_PBR_GrilleB_High`: 14 entries, none with unresolved inputs. Heat's profiles are now 218 of 278 shaders and 681 entries (212 and 667 before; those 212 are unchanged).
+- **A Heat grille, as its program computes it:**
+  - opacity = saturate(normal map blue + `Darkening`) × the fog fade of transparent surfaces (built as 1, as for glass);
+  - base colour = normal map blue × `DiffuseColor` (mixed to the dirt and dust colours);
+  - metallic = `Metalmask`, lowered by dirt and scaled by an engine constant;
+  - reflectance = 0.5 × `Brightness` × normal map blue; smoothness = `Smoothness`, lowered by dirt.
+- **In Blender** a grille is a Principled material like the others, with two more inputs: Alpha (the opacity) and Specular IOR Level (the dielectric f0 / 0.08, so that Principled's f0 is the program's).
+- **Unchecked in NFS Heat** (no frame capture of it yet):
+  - the engine constant that scales the grilles' metalness (`cb0[1].x`): the value captured in NFS Unbound (1) is taken, and the material's evidence and the car's report say so;
+  - that the game draws the full program of each pair in its main view, as NFS Unbound does for glass;
+  - the blend state of the grilles.
+- **Every visible surface of the six NFS Heat test cars is built:** Audi S5 128 of 128, Ford GT 137 of 137, McLaren P1 113 of 113, Diablo SV 122 of 122, Murciélago SV 105 of 105, BMW M3 E46 103 of 103.
+- **Still not built, on hidden parts only:** as in 1.3.1 (the Diablo SV neons, the M3 E46 spoiler options, one skinned M3 E46 mesh, a prop mesh every car has).
+- **Not recognized:** 55 other Heat shaders have lit programs without this material conversion (effects, flares, particles; of the vehicle shaders `CS_PBR_SoftPlastic_Max`, `CS_PBR_PlasticWrap_Max` and `HS_PBR_Rotor_Max`). They stay without a profile; none of the six cars uses one.
+- **Tests:** the `heat` test wants every visible surface built, the grilles built from their lit programs, and the unchecked engine constant marked (23 checks).
+
 ## 1.3.1
 
 NFS Heat light lenses, found by importing the other five cars both games have. NFS Unbound is unchanged.

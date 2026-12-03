@@ -106,7 +106,9 @@ STANDING_NOTES = (
 HEAT_NOTES = (
     "Tires and rims are fitted with the wheel formula of NFS Heat's own shaders and brakes sized with its brake shader "
     "formula. The sizes the game feeds them (from the tire configuration and the rim's BrakeDiscRatio), which wheels "
-    "count as right-side and the tire's sidewall size are taken as measured in NFS Unbound: unchecked in NFS Heat.",) + STANDING_NOTES[1:]
+    "count as right-side and the tire's sidewall size are taken as measured in NFS Unbound: unchecked in NFS Heat.",
+    "Grilles are built from the surface values in NFS Heat's own lit programs. Their metalness is scaled by an engine "
+    "constant (b0 row 1.x) taken as captured in NFS Unbound (1): unchecked in NFS Heat.") + STANDING_NOTES[1:]
 
 
 def standing_notes(game):

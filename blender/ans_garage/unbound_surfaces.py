@@ -478,6 +478,9 @@ def profile_slot(obj, index, slot, material, state, export_path, documents, basi
     if entry.get("Kind") == "forward_transmittance":
         unsupported.append({"Output": "RT0", "Reason": "Forward lit colour (reflections, dirt scattering, emissive) depends on "
                                                         "the game's lighting loops; only the pre-lighting transmittance and Fresnel weight are used"})
+    if entry.get("Kind") == "forward_lit":
+        unsupported.append({"Output": "RT0", "Reason": "Lit colour depends on the game's lighting; the surface values its "
+                                                        "material conversion takes and the opacity are used"})
     if entry.get("Targets") == 4 and "RT2.x" in entry["Outputs"]:
         rt2x = p["spec"].output("RT2.x")
         if isinstance(rt2x, tuple) or float(rt2x) != 0.0:
@@ -499,6 +502,16 @@ def profile_slot(obj, index, slot, material, state, export_path, documents, basi
         entry_report["RendererChoices"] = ["Dual-source target 1 interpreted as per-channel transmittance (blend state not decoded)",
                                            "Reflection lobe: Glossy, roughness 0 (not recovered); weight = program's Fresnel term",
                                            "Static state: time 0, dry, clean"]
+    if entry.get("Kind") == "forward_lit":
+        entry_report["RendererChoices"] = [
+            "Surface values are the inputs of the lit program's material conversion: diffuse = base colour x (1 - metallic), "
+            "f0 = lerp(0.16 x reflectance^2, base colour, metallic)",
+            "Roughness = 1 - smoothness (Frostbite perceptual roughness convention)",
+            "Specular IOR Level = dielectric f0 / 0.08 at IOR 1.5",
+            "Alpha = target 0 alpha (blend state not decoded)",
+            "Static state: time 0, dry, clean, undamaged",
+            "No specular anti-aliasing (screen-space derivatives) and no mip bias",
+            "Texture sampling: Blender linear filtering, repeat wrap"]
     if entry.get("StaticOverrides"):
         entry_report["StaticStateOverrides"] = {k: {"Value": v, "Reason": "runtime damage state fixed to undamaged; "
                                                                         "the program gates the damage texture with it"}

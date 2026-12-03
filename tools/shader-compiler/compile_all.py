@@ -107,7 +107,10 @@ def worker(shader, out_path):
     mp.EXTERNAL_TEXTURES = sorted(ext_textures)
 
     sols = Counter(s["PS"] for s in programs[shader]["Solutions"])
-    gbuf, fwd = [], []
+    gbuf, fwd, lit = [], [], []
+    # Lit programs: only the full ones (state bit 9 clear), as for the glass pairs; the reduced ones leave out the
+    # material conversion the surface is read from.
+    full = {s["PS"] for s in programs[shader]["Solutions"] if not parsed["States"][s["SolutionIndex"]][4] & 0x200}
     for ps, count in sols.items():
         path = DATA / "asm" / (ps + ".asm")
         if not path.is_file():
@@ -117,13 +120,20 @@ def worker(shader, out_path):
             gbuf.append((count, ps))
         elif kind == "forward":
             fwd.append((count, ps))
+        elif kind == "lit" and ps in full:
+            lit.append((count, ps))
     rep = {"Programs": len(sols), "GBufferPrograms": len(gbuf), "ForwardPrograms": len(fwd)}
+    if lit:
+        rep["LitPrograms"] = len(lit)
     if gbuf:
         kind, entries = "gbuffer", pc.compile_entries(shader, sorted(gbuf, reverse=True), pc.compile_shader, None, None,
                                                        None, programs, parsed, layouts, rep)
     elif fwd:
         kind, entries = "forward_transmittance", pc.compile_entries(shader, sorted(fwd, reverse=True), pc.compile_forward,
                                                                     None, None, None, programs, parsed, layouts, rep)
+    elif lit:
+        kind, entries = "forward_lit", pc.compile_entries(shader, sorted(lit, reverse=True), pc.compile_lit, None, None,
+                                                          None, programs, parsed, layouts, rep)
     else:
         kind, entries = None, []
     for e in entries:
@@ -133,7 +143,8 @@ def worker(shader, out_path):
     entries.sort(key=lambda e: -e["SolutionCount"])
     if not entries:
         rep["Status"] = "not_profiled"
-        rep["Reason"] = "No program could be profiled" if (gbuf or fwd) else "No G-buffer or dual-source program"
+        rep["Reason"] = ("No program could be profiled" if gbuf or fwd or rep.get("Errors")
+                         else "No G-buffer or dual-source program")
     else:
         rep["Status"] = "profiled" if any(not e["Unresolved"] for e in entries) else "unresolved"
         rep["Entries"] = [{"Programs": e["Programs"], "Declarations": len(e["Formats"]), "Nodes": len(e["Nodes"]),

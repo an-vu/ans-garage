@@ -21,6 +21,10 @@ ENGINE_ZERO_MAX_EFFECT = 0.1
 # the forward pixel shaders' function-constant buffer b0, row 1.x (scales the metal reflection of glass, lenses and
 # livery windows). None is read for NFS Heat yet.
 ENGINE_VALUES = {"unbound": {"cb0[1].x": 1.0}, "heat": {}}
+# Without a frame capture of the game: where such a constant changes a surface too much to leave it out (b0 row 1.x
+# scales the metalness of NFS Heat's lit grilles), the value captured in NFS Unbound is taken, and the material's
+# evidence and the car's report say that it is unchecked.
+ENGINE_UNCHECKED = {"unbound": {}, "heat": {"cb0[1].x": 1.0}}
 # Largest output difference tolerated between permutations of one vertex layout (light glass: see-through/reflection).
 PERMUTATION_MAX = 0.1
 PERMUTATION_GLASS_MAX = 0.12
@@ -1320,7 +1324,8 @@ def condition_leaves(live, n=4000):
 # ------------------------------------------------------------------ build one slot
 OUTPUT_SOCKETS = (("Base Color", "NodeSocketColor"), ("Metallic", "NodeSocketFloat"), ("Roughness", "NodeSocketFloat"),
                   ("Normal", "NodeSocketVector"), ("Coat Weight", "NodeSocketFloat"), ("Coat Roughness", "NodeSocketFloat"),
-                  ("Coat Normal", "NodeSocketVector"), ("Emission Color", "NodeSocketColor"), ("Alpha", "NodeSocketFloat"))
+                  ("Coat Normal", "NodeSocketVector"), ("Emission Color", "NodeSocketColor"), ("Alpha", "NodeSocketFloat"),
+                  ("Specular IOR Level", "NodeSocketFloat"))
 
 
 def texture_constants(profile, sources, images):
@@ -1454,7 +1459,8 @@ def plan(profile, state, runtime, live_fields, images, root, input_consts=None, 
     issues += bind_issues
     tex_consts, tex_notes = texture_constants(profile, sources, images)
     spec, outs, input_consts, used, unsupported, engine, view = checked(profile, values, live, input_consts, rename, tex_consts,
-                                                                        ENGINE_VALUES[games.of(state)])
+                                                                        ENGINE_VALUES[games.of(state)],
+                                                                        ENGINE_UNCHECKED[games.of(state)])
     outs, input_consts = dict(outs), dict(input_consts)  # shared by every slot with the same formulas
     used_slots = {spec.nodes[i]["slot"] for i in used if spec.nodes[i]["op"] == "tex"}
     image_map, image_issues = {}, {}
@@ -1477,17 +1483,18 @@ def plan(profile, state, runtime, live_fields, images, root, input_consts=None, 
 _CHECKED = {}
 
 
-def checked(profile, values, live, input_consts, rename, tex_consts, engine_values):
+def checked(profile, values, live, input_consts, rename, tex_consts, engine_values, engine_unchecked):
     """Specialized formulas and the checks that depend only on them (engine constants, view constants): (spec, outs,
     input constants, used nodes, unsupported reason, engine note, view note). Shared between slots whose formulas are
     identical (many materials differ only in name), like specialize()."""
     spec, outs = specialize(profile, values, live, input_consts, rename, tex_consts)
     if id(spec) not in _CHECKED:
-        _CHECKED[id(spec)] = _check(profile, values, live, dict(input_consts), rename, tex_consts, spec, outs, engine_values)
+        _CHECKED[id(spec)] = _check(profile, values, live, dict(input_consts), rename, tex_consts, spec, outs, engine_values,
+                                    engine_unchecked)
     return _CHECKED[id(spec)]
 
 
-def _check(profile, values, live, input_consts, rename, tex_consts, spec, outs, engine_values):
+def _check(profile, values, live, input_consts, rename, tex_consts, spec, outs, engine_values, engine_unchecked):
     connected = {k: outs[k] for k in CONNECTED_OUTPUTS + ("Emissive",) if k in outs}
     used = reachable(spec, [x for v in connected.values() for x in (v if isinstance(v, list) else [v])])
     names = {spec.nodes[i].get("name", "") for i in used if spec.nodes[i]["op"] in ("input", "view")}
@@ -1524,6 +1531,17 @@ def _check(profile, values, live, input_consts, rename, tex_consts, spec, outs, 
             engine = {"Constants": [c[7:] for c in consts], "Value": 0.0, "MaxMeasuredEffect": effect,
                       "Reason": "Engine constant outside the shader database (forward-lighting block); "
                                 "set to 0 because its measured effect on the specialized outputs is <= %.2f" % ENGINE_ZERO_MAX_EFFECT}
+        elif all(c[7:] in engine_unchecked for c in consts):
+            taken = {c: engine_unchecked[c[7:]] for c in consts}
+            input_consts.update(taken)
+            spec, outs = specialize(profile, values, live, input_consts, rename, tex_consts)
+            connected = {k: outs[k] for k in CONNECTED_OUTPUTS + ("Emissive",) if k in outs}
+            used = reachable(spec, [x for v in connected.values() for x in (v if isinstance(v, list) else [v])])
+            names = {spec.nodes[i].get("name", "") for i in used if spec.nodes[i]["op"] in ("input", "view")}
+            engine = {"Constants": [c[7:] for c in consts], "Values": {c[7:]: v for c, v in taken.items()},
+                      "MaxMeasuredEffect": effect, "Unchecked": True,
+                      "Reason": "Engine constant outside the shader database; no frame capture of this game yet: "
+                                "the value captured in NFS Unbound is taken (unchecked)"}
         else:
             unsupported = "Engine constants %s change the outputs by up to %.3f; not assumed" % (", ".join(c[7:] for c in consts), effect)
     vsconst = sorted(n for n in names if n.startswith("VSConst:"))
@@ -1596,6 +1614,14 @@ def build_group(profile, p, ctx, identity, label):
             results["Emission Color"] = b.combine([b.value(x) for x in outs["Emissive"]], depth=32)
         if "Discard" in outs and not is_const(outs["Discard"], 0.0):
             results["Alpha"] = b.math("SUBTRACT", 1.0, b.value(outs["Discard"]), depth=33, label="Source discard -> alpha")
+        # A lit program (NFS Heat's Max and High grilles): the opacity it writes, and the dielectric f0 of its material
+        # conversion. Principled: f0 = 0.08 x Specular IOR Level at IOR 1.5.
+        if "Opacity" in outs:
+            results["Alpha"] = b.math("ADD", b.value(outs["Opacity"]), 0.0, clamp=True, depth=33,
+                                      label="Opacity (target 0 alpha of the lit program)")
+        if "SpecularF0" in outs:
+            results["Specular IOR Level"] = b.math("MULTIPLY", b.value(outs["SpecularF0"]), 12.5, depth=33,
+                                                   label="Dielectric f0 / 0.08")
         return _finish_group(g, results, connected, OUTPUT_SOCKETS, b)
     except Exception:
         for name in (b.parts if b else {}):
@@ -1668,7 +1694,9 @@ def make_profile_material(source, profile, group, connected, report_entry):
             mat["unbound_surface_evidence_json"] = canonical(report_entry)
             return mat
         bsdf = nodes.new("ShaderNodeBsdfPrincipled")
-        bsdf.location, bsdf.label = (100, 300), "Principled translation of source G-buffer outputs"
+        lit = profile.get("Kind") == "forward_lit"
+        bsdf.location = (100, 300)
+        bsdf.label = "Principled translation of the lit program's surface values" if lit else "Principled translation of source G-buffer outputs"
         bsdf.inputs["IOR"].default_value = 1.5
         for name in connected:
             links.new(gnode.outputs[name], bsdf.inputs[name])
@@ -1679,9 +1707,10 @@ def make_profile_material(source, profile, group, connected, report_entry):
         out = nodes.new("ShaderNodeOutputMaterial")
         out.is_active_output, out.location = True, (450, 300)
         links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
-        mat["unbound_surface_profile"] = "unbound-compiled-gbuffer-v1"
+        mat["unbound_surface_profile"] = "unbound-compiled-forward-lit-v1" if lit else "unbound-compiled-gbuffer-v1"
         mat["unbound_surface_key"] = report_entry["Identity"]
-        mat["unbound_status"] = "Compiled source shader, static state; Principled translation"
+        mat["unbound_status"] = ("Compiled source shader (surface values of its lit program), static state; Principled translation"
+                                 if lit else "Compiled source shader, static state; Principled translation")
         mat["unbound_surface_evidence_json"] = canonical(report_entry)
         return mat
     except Exception:
@@ -1696,7 +1725,7 @@ def make_profile_material(source, profile, group, connected, report_entry):
 VS_CONSTANTS = {("g_facingParam", "x"): "Front", ("g_facingParam", "y"): "Side",
                 ("g_brakeAndCaliperCustomizeParam", "y"): "Front", ("g_brakeAndCaliperCustomizeParam", "z"): "Side"}
 CONNECTED_OUTPUTS = ("BaseColor", "Metallic", "Smoothness", "Normal", "CoatSmoothness", "CoatNormal", "RT2.x",
-                     "Discard", "Transmittance", "Reflectance")
+                     "Discard", "Transmittance", "Reflectance", "Opacity", "SpecularF0")
 
 
 def section_layout(section):

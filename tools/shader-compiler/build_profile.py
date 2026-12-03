@@ -95,8 +95,9 @@ NO_LOCAL_LIGHTS = "engine light-list buffer read as empty (static state: no loca
 
 
 def build(shader, ps, material_paths, exposed, overrides=None, bound=None, uniform_ok=True, verbose=True, targets=None,
-          extra_cb=None, no_local_lights=False):
+          extra_cb=None, no_local_lights=False, select=None):
     """bound: {texture parameter name: decoded uniform value or 'image'} as bound by the materials.
+    select: roots -> roots, to compile other nodes of the program than its outputs (lit_surface.surface).
     no_local_lights: the engine buffers the program loads from (the light cluster lookup, light lists and their counts:
     resources the shader database doesn't describe) read 0, so no light is found in the pixel's cluster."""
     parsed = _cached("parsed.json")[0]
@@ -117,6 +118,8 @@ def build(shader, ps, material_paths, exposed, overrides=None, bound=None, unifo
         for c in ev.discards:
             d = dx.bor(d, c)
         roots.append(("DISCARD", d))
+    if select:
+        roots = select(roots)
     full = list(roots)
 
     # Texture slot identities.
