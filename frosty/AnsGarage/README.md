@@ -8,6 +8,8 @@ C# x64 plugin for Frosty Editor 1.0.7 (v1.0.7_26.10.12) and NFS Unbound or NFS H
 2. Close Frosty. Copy `AnsGarage.dll`, `UnboundShaderDefaults.json` and `HeatShaderDefaults.json` into Frosty's `Plugins` folder. Remove an older `UnboundBatchExport.dll` if present.
 3. Keep Frosty's own `MeshSetPlugin.dll` and `TexturePlugin.dll`: the plugin reuses their exporters.
 
+From the repository, `powershell -File tools\install.ps1` does steps 1 and 2 (and installs An's Garage for Blender): it builds the plugin and replaces the three files in the `Plugins` folder of the Frosty named in `settings.json`. It stops when Frosty is open.
+
 ## Use
 
 **Tools → An's Garage → Export vehicle...** → **Choose vehicle...** (search by in-game name) → **Export...** → choose an output folder. One run writes:

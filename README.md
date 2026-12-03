@@ -16,6 +16,7 @@ Two parts, always the same version:
 | `tools/shader-compiler/` | Builds `<game>_shader_profiles.json.gz` from a game's vehicle shader database |
 | `tools/headless/` | Runs the exporter without opening Frosty |
 | `tools/package_release.py` | Builds the install ZIPs into the release folder |
+| `install.cmd`, `tools/install.ps1` | Builds and installs both parts on this machine, for testing (Frosty's `Plugins` folder, Blender's add-ons): double-click `install.cmd` |
 | `tests/` | Blender test suite (`run_all.py`) |
 | `docs/` | Development notes and data formats |
 
@@ -35,6 +36,8 @@ No game data is stored here: no textures, meshes, shader bytecode or disassembly
 ```powershell
 copy settings.example.json ..\settings.json                       # then edit the paths
 powershell -File frosty\AnsGarage\build.ps1                       # Frosty plugin -> bin\
+powershell -File tools\install.ps1                                # build and install both parts here (Frosty closed)
+powershell -File tools\install.ps1 -Link                          # Blender runs the source folder; -FrostyOnly, -BlenderOnly
 powershell -File tools\headless\export.ps1 export <vehicle folder> <out dir> [blueprint] [-Game heat]
 python -I tools\shader-compiler\compile_all.py <shader_data_dir>\unbound\profiles-agnostic.json --game unbound --jobs 12
 python -I tools\package_release.py --profiles unbound <shader_data_dir>\unbound\profiles-agnostic.json

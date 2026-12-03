@@ -1,9 +1,10 @@
 """Build the install packages into <release_dir>/<add-on version>/ (outside the repository).
 
-usage: python tools/package_release.py [--profiles <unbound|heat> <profiles-agnostic.json>]...
+usage: python tools/package_release.py [--profiles <unbound|heat> <profiles-agnostic.json>]... [--out <folder>]
   AnsGarage-Blender-<version>.zip    Blender add-on (Install from Disk)
   AnsGarage-Frosty-<version>.zip     Frosty plugin (bin\\ must be built first with build.ps1)
 --profiles re-packs blender/ans_garage/<game>_shader_profiles.json.gz from a new compile_all.py output first.
+--out writes the packages into another folder (tools/install.ps1: a test install never replaces a release's ZIPs).
 """
 import gzip
 import hashlib
@@ -27,7 +28,7 @@ for i, arg in enumerate(sys.argv):
         (addon / (game + "_shader_profiles.json.gz")).write_bytes(gzip.compress(src.read_bytes(), 9, mtime=0))
 version = ".".join(map(str, eval(re.search(r'"version": (\([^)]*\))', (addon / "__init__.py").read_text()).group(1))))
 plugin_version = re.search(r'const string Version = "(\d+\.\d+\.\d+)"', (frosty / "src" / "Core.cs").read_text()).group(1)
-out = setting("release_dir") / version
+out = Path(sys.argv[sys.argv.index("--out") + 1]) if "--out" in sys.argv else setting("release_dir") / version
 out.mkdir(parents=True, exist_ok=True)
 
 with zipfile.ZipFile(out / ("AnsGarage-Blender-%s.zip" % version), "w", zipfile.ZIP_DEFLATED) as z:
