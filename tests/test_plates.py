@@ -69,6 +69,11 @@ def plate_state():
     return state
 
 
+def text_overrides(o):
+    """The plate text parameters set on a plate part (its other parameter overrides left out)."""
+    return {k: v for k, v in json.loads(o.get("unbound_parameter_overrides_json", "{}")).items() if k.startswith("Ext_LicensePlateText")}
+
+
 def frame_images():
     """{(object, slot): frame textures} of every plate slot (image nodes in use; the source material's own texture nodes
     stay in the material, unconnected, for reference)."""
@@ -95,12 +100,18 @@ report_name = addon.surfaces_module().last_report()
 stock = plate_state()
 check("Every plate slot built", all(s[0] for s in stock.values()), sum(s[0] for s in stock.values()))
 game = P.game_stock(root)
-check("The car as the game sells it: Lakeshore plate, no frame item, text NFS", game == {"Plate": "lakeshore", "Frame": None, "Text": "NFS"}, game)
-check("Imported with the game's plate (not the mesh's California placeholder), no frame, text NFS",
-      all("licenseplate_lakeshore_d.dds" in s[1] for s in stock.values())
+# What each game sells its cars with: NFS Unbound the Lakeshore plate and "NFS"; NFS Heat its plate item 12, whose picture
+# is the Florida plate, and "HEAT". The picture is recorded by exports since 1.6.0.
+car_game = addon.car_game(root)
+SOLD = {"unbound": ("lakeshore", "lakeshore", "NFS"), "heat": ("12", "florida", "HEAT")}[car_game]
+check("The car as the game sells it: %s plate, no frame item, text %s" % (SOLD[1].capitalize(), SOLD[2]),
+      (game["Plate"], game["Frame"], game["Text"]) == (SOLD[0], None, SOLD[2])
+      and (P.stock_plate(root, index) or {}).get("Key") == SOLD[1], game)
+check("Imported with the game's plate (not the mesh's placeholder), no frame, the game's text",
+      all("licenseplate_%s_d.dds" % SOLD[1] in s[1] for s in stock.values())
       and all(json.loads(o["unbound_texture_overrides_json"]).get("Ext_T_Frame_Diffuse", "").endswith("no_frame_11_d") for o, _ in slots)
       and not any("blackframe01" in n for v in frame_images().values() for n in v)
-      and root.get("ans_garage_plate_text") == "NFS",
+      and root.get("ans_garage_plate_text") == SOLD[2],
       {"Plates": sorted({tuple(s[1]) for s in stock.values()}), "Frames": sorted({tuple(v) for v in frame_images().values()}),
        "Text": root.get("ans_garage_plate_text")})
 blank = P._addon().surfaces_module().profiles_module().plate_text_values("")
@@ -114,23 +125,29 @@ ok = bpy.ops.object.ans_garage_plate_text(root=root.name, text="an5 grg") == {"F
 after_text = plate_state()
 check("Plate text applied and rebuilt", ok and root.get("ans_garage_plate_text") == "AN5 GRG"
       and all(s[0] for s in after_text.values())
-      and all(json.loads(o["unbound_parameter_overrides_json"]) == values for o, _ in slots), root.get("ans_garage_plate_text"))
+      and all(text_overrides(o) == values for o, _ in slots), root.get("ans_garage_plate_text"))
 
 ok = bpy.ops.object.ans_garage_plate(root=root.name, plate="california") == {"FINISHED"}
 cal = plate_state()
 check("California on every plate", ok and all(s[0] and "licenseplate_california_d.dds" in s[1] for s in cal.values()),
       sorted({tuple(s[1]) for s in cal.values()}))
-check("Plate text kept when the background changes",
-      all(json.loads(o["unbound_parameter_overrides_json"]) == values for o, _ in slots))
+check("Plate text kept when the background changes", all(text_overrides(o) == values for o, _ in slots))
 
 ok = bpy.ops.object.ans_garage_plate(root=root.name, plate="japanese01") == {"FINISHED"}
 jp = plate_state()
 check("Japanese plate on every plate", ok and all("licenseplate_japanese01_d.dds" in s[1] and
                                                   "licenseplate_california_d.dds" not in s[1] for s in jp.values()))
 
-check("Plate text colour read from the plate's own texture, as in the game (a second read of it)",
-      all(plate_samples(o, i, "licenseplate_japanese01_d") >= 2 for o, i in slots),
-      [plate_samples(o, i, "licenseplate_japanese01_d") for o, i in slots])
+if P.takes_text_colour(root):
+    # NFS Heat's plate shader has a text colour parameter: set to the texel NFS Unbound's shader reads it from.
+    colour = P.text_colour(library, next(p["Texture"] for p in index["Plates"] if p["Key"] == "japanese01"))
+    check("Plate text colour set from the plate's own picture (the shader's TextColor parameter)",
+          len(colour) == 3 and all(json.loads(o["unbound_parameter_overrides_json"]).get("TextColor") == colour for o, _ in slots),
+          [round(c, 4) for c in colour])
+else:
+    check("Plate text colour read from the plate's own texture, as in the game (a second read of it)",
+          all(plate_samples(o, i, "licenseplate_japanese01_d") >= 2 for o, i in slots),
+          [plate_samples(o, i, "licenseplate_japanese01_d") for o, i in slots])
 
 stock_frames = frame_images()
 ok = bpy.ops.object.ans_garage_plate_frame(root=root.name, frame="simple", pick=False) == {"FINISHED"}
@@ -146,7 +163,7 @@ check("Stock brings the game's frame back (none)", ok and frame_images() == stoc
 
 ok = bpy.ops.object.ans_garage_plate(root=root.name, plate="Stock") == {"FINISHED"}
 back = plate_state()
-check("Stock brings the game's plate back (Lakeshore)", ok and root.get("ans_garage_plate") == "Stock"
+check("Stock brings the game's plate back", ok and root.get("ans_garage_plate") == "Stock"
       and all(s[1] == stock[k][1] for k, s in back.items()))
 check("The car's surface report stays current (plate rebuilds don't replace it)",
       addon.surfaces_module().last_report() is report_name)

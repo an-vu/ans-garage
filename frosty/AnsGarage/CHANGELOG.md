@@ -1,3 +1,8 @@
+# 1.6.0
+
+- **One part library for both games:** with NFS Heat loaded, Export shared parts offers the shader textures only again. Tires, rims, plates and frames are marked "(from NFS Unbound, for both games)": An's Garage for Blender 1.6.0 takes them from NFS Unbound's export for a car of either game. `AnsGarage_Heat_RimLibrary` (1.5.0) is no longer written or read.
+- **The plate a car is sold with is recorded by its picture** (`StockPlate` in `assembly.json`: the plate item and the texture its `DiffuseMapIndex` names in the plate texture collection). NFS Heat numbers its plate items, so the picture is what tells the add-on which library plate it is.
+
 # 1.5.0
 
 - **Export shared parts offers Rims with NFS Heat loaded** (`AnsGarage_Heat_RimLibrary`: 210 rim items of 15 real brands). Tires, License plates and Plate frames stay "(NFS Unbound only)".

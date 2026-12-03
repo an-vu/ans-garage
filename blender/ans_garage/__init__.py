@@ -4,7 +4,7 @@ Imports the manifest's exported FBX files without recentering or applying transf
 Source slots are restored, then surfaces are built from compiled source-shader profiles
 (static state) before vehicle assembly. Shaders without a resolved profile stay unconnected and are reported.
 """
-bl_info = {"name": "An's Garage for Blender", "author": "An Vu", "version": (1, 5, 0), "blender": (4, 1, 0),
+bl_info = {"name": "An's Garage for Blender", "author": "An Vu", "version": (1, 6, 0), "blender": (4, 1, 0),
            "location": "File > Import > An's Garage vehicle; 3D View > Sidebar > An's Garage",
            "description": "Import NFS Unbound vehicles exported with An's Garage for Frosty",
            "category": "Import-Export"}
@@ -146,9 +146,14 @@ def visible_surfaces(root, ttl=2.0):
 
 
 LIBRARY_FILES = {"tire": "tires.json", "rim": "rims.json", "plate": "plates.json", "shader": "textures.json"}
-# The shared parts read for each game. NFS Heat: its shader textures and rims; its tires and plates aren't read yet (its
-# tire items are named another way; the plate rules were read in NFS Unbound's shaders and data only).
-LIBRARY_KINDS = {"unbound": ("shader", "tire", "rim", "plate"), "heat": ("shader", "rim")}
+# The shared parts each game's export holds. Shader textures are each game's own (its shaders read them). The part
+# libraries are one set for the cars of every game, NFS Unbound's (PART_GAME): it has every plate and frame NFS Heat
+# has and all but one of its rim models, so nothing is exported or kept twice. A part from it is built by NFS Unbound's
+# shaders on any car, and may be one the car's own game doesn't have.
+LIBRARY_KINDS = {"unbound": ("shader", "tire", "rim", "plate"), "heat": ("shader",)}
+PART_GAME = "unbound"
+# The part swaps a car of each game has (a game added later starts with none and gets them as each is checked).
+CAR_PARTS = {"unbound": ("tire", "rim", "plate"), "heat": ("tire", "rim", "plate")}  # the same for both since 1.6.0
 _SHARED_SCAN = {}
 
 
@@ -228,8 +233,10 @@ def _restore_shared_parts():
 
 
 def library_folder(context, kind, game):
-    """A game's library folder, found in the shared parts folder (add-on preference, else the scene's, else the
-    remembered one); "" if none."""
+    """The library folder for a car of `game`, found in the shared parts folder (add-on preference, else the scene's,
+    else the remembered one); "" if none. Shader textures are the game's own; tires, rims and plates are PART_GAME's."""
+    if kind != "shader":
+        game = PART_GAME
     addon = context.preferences.addons.get(__name__)
     prefs = getattr(addon, "preferences", None) if addon else None
     for shared in (getattr(prefs, "shared_parts", ""), context.scene.get("ans_garage_shared_parts", ""),
@@ -702,8 +709,6 @@ def import_steps(filepath, assemble=True, materials=True, write_report=True):
                         report.add("License plate", plates_module().apply_game_stock(root, folder, default_plate_frame(root)))
                     except Exception as exc:
                         report.add("License plate", "Kept the car's placeholder: %s" % exc)
-                elif "plate" not in LIBRARY_KINDS[game]:
-                    report.add("License plate", "The car's placeholder: %s's plates aren't read yet" % games.TITLES[game])
                 else:
                     report.add("License plate", "The car's placeholder: no shared parts folder set at import")
             report.assembly(root)
@@ -775,10 +780,10 @@ def car_notes(context, root):
     if game != "unbound":
         from . import games
         parts = [text for kind, text in (("tire", "tires"), ("rim", "rims"), ("plate", "license plates"))
-                 if kind not in LIBRARY_KINDS[game]] + ["liveries", "paint finishes"]
+                 if kind not in CAR_PARTS[game]] + ["liveries", "paint finishes"]
         notes.append(("game-parts", "INFO", "%s: %s and dirt aren't read yet (the car keeps its own)"
                       % (games.TITLES[game], ", ".join(parts))))
-    if not any(library_folder(context, kind, game) for kind in LIBRARY_KINDS[game]):
+    if not any(library_folder(context, kind, game) for kind in ("shader",) + CAR_PARTS[game]):
         notes.append(("shared-parts", "INFO", "No shared parts folder yet: the shader textures, tires, rims, plates and "
                       "frames come from it (Set folder…, under Wheels or License plate)" if game == "unbound" else
                       "No shared parts folder with this game's shader textures yet (the add-on's preferences: Shared "
@@ -1702,7 +1707,7 @@ def register():
                     part_row(wheels, group, "Factory rims")
                 self.draw_wheels(context, root, wheels)
 
-            if "plate" in LIBRARY_KINDS.get(car_game(root), ()):
+            if "plate" in CAR_PARTS.get(car_game(root), ()):
                 header, plates = section(car, root, "plate")
                 header.label(text="License plate")
                 if plates:
@@ -1811,7 +1816,7 @@ def register():
         def draw_wheels(self, context, root, layout):
             current = json.loads(root.get("ans_garage_tire_json") or '{"Name": "Stock", "Lettering": "Plain"}')
             # Tire and rim swaps: only for the games whose libraries are read.
-            kinds = LIBRARY_KINDS.get(car_game(root), ())
+            kinds = CAR_PARTS.get(car_game(root), ())
             if "tire" not in kinds:
                 pass
             elif tire_index(tire_library(context, root)) if tire_library(context, root) else None:

@@ -278,6 +278,7 @@ namespace AnsGarage
             if(matches.Count==0)throw new InvalidDataException("Vehicle stock item not found by bundle hash.");
             EbxAssetEntry vehicleItem=matches[0].Item1;object stock=matches[0].Item2;
             Document["StockItem"]=Capture(vehicleItem.Guid,stock);
+            Document["StockPlate"]=PlateLibrary.StockPlate(stock);
             var stockUi=Names.ItemUi(stock,Resolve);
             Document["VehicleName"]=new JObject {{"Long",stockUi["LongName"]},{"Medium",stockUi["MediumName"]},{"Short",stockUi["ShortName"]},
                 {"LongNameId",stockUi["LongNameId"]},{"Item",vehicleItem.Name}};

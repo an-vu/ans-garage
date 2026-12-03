@@ -119,6 +119,22 @@ namespace AnsGarage
         }
 
         // Asset names of the shared plate texture collection, in order (frame items index into it).
+        // The plate a car is sold with: its vehicle item's plate background sub-item and that item's picture (the
+        // texture its DiffuseMapIndex names in the plate texture collection). NFS Heat numbers these items
+        // (LicensePlateBackground_12), so the picture is what tells the Blender add-on which library plate it is.
+        public static JObject StockPlate(object vehicleItem)
+        {
+            foreach (object p in (Batch.Get(vehicleItem, "SubItems") as IEnumerable) ?? new object[0])
+            {
+                if (!(p is PointerRef) || ((PointerRef)p).Type != PointerRefType.External) continue;
+                var entry = App.AssetManager.GetEbxEntry(((PointerRef)p).External.FileGuid);
+                if (entry == null || entry.Type != "LicensePlateBackgroundItemData") continue;
+                object index = Batch.Get(App.AssetManager.GetEbx(entry).RootObject, "DiffuseMapIndex");
+                return new JObject { { "Item", entry.Name }, { "Texture", index == null ? null : At(CollectionTextures(), index) } };
+            }
+            return null;
+        }
+
         private static List<string> CollectionTextures()
         {
             var entry = App.AssetManager.GetEbxEntry(Collection);

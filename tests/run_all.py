@@ -1,8 +1,8 @@
 """Run the Blender test suite with paths from settings.json.
 
 usage: python tests/run_all.py [full|quick] [--jobs N] [test ...]
-  test: existing, fresh, nodes, tires, plates, conditions, paint, twocars, liveries, rims, rims:heat (NFS Heat's rim library on an
-        NFS Heat car: the same rims test), static, heat, vehicle:<export folder name>,
+  test: existing, fresh, nodes, tires, plates, conditions, paint, twocars, liveries, rims, tires:heat, rims:heat and plates:heat (the one
+        part library on an NFS Heat car: the same tests), static, heat, vehicle:<export folder name>,
         vehicle:heat/<export folder name> (an NFS Heat car: the same vehicle test)
   (no tests)  every test: existing, fresh, nodes, tires, plates, conditions, paint, twocars, liveries, rims, static, heat (an NFS Heat
               car, when <exports_dir>/heat/audi-s5 is exported) and each vehicle in VEHICLES and HEAT_VEHICLES that is exported
@@ -52,6 +52,8 @@ HEAT_VEHICLES = ["audi-s5", "ford-gt", "mclaren-p1", "diablo-sv", "murcielago", 
 EXPORT_FILES = ("manifest.json", "assembly.json", "materials.json")
 # The shared parts in the exports folder (the tests set it as the shared parts folder).
 LIBRARIES = ("shader-defaults", "tire-library", "rim-library", "plate-library")
+LIBRARY_OF = {"tires": "tire-library", "rims": "rim-library", "plates": "plate-library"}
+LIBRARY_INDEX = {"tires": "tires.json", "rims": "rims.json", "plates": "plates.json"}
 TIMEOUT = 1200
 # Add-on files each test exercises (the whole add-on where it imports a car).
 USES = {"nodes": ["profiles.py", "materials.py", "games.py", "unbound_shader_profiles.json.gz"]}
@@ -68,8 +70,10 @@ def folders(test):
         return [DATA / "Murcielago-Export"]
     if test == "fresh":
         return [DATA / "Murcielago-Export", DATA / "Murcielago-Export-bare"]
-    if test in ("heat", "rims:heat"):
-        return [HEAT / HEAT_VEHICLE, HEAT / "shader-defaults", HEAT / "rim-library"]
+    if test == "heat":
+        return [HEAT / HEAT_VEHICLE, HEAT / "shader-defaults"]
+    if test in ("rims:heat", "tires:heat", "plates:heat"):
+        return [HEAT / HEAT_VEHICLE, HEAT / "shader-defaults"] + [EXPORTS / l for l in LIBRARIES]
     if test.startswith("vehicle:heat/"):
         return [EXPORTS / test.split(":", 1)[1], HEAT / "shader-defaults"]
     cars = (["murcielago", "diablo-sv"] if test in ("paint", "twocars")
@@ -126,11 +130,21 @@ def plan(test):
         args = ["--python", str(HERE / script), "--", str(REPO / "blender"), str(EXPORTS / "murcielago"),
                 str(EXPORTS / "tire-library"), str(OUT / "tires")]
         data = [EXPORTS / "murcielago" / f for f in EXPORT_FILES] + [EXPORTS / "tire-library" / "tires.json"]
+    elif test == "tires:heat":
+        script = "test_tires.py"
+        args = ["--python", str(HERE / script), "--", str(REPO / "blender"), str(HEAT / HEAT_VEHICLE), str(EXPORTS / "tire-library"),
+                str(OUT / "tires-heat")]
+        data = [HEAT / HEAT_VEHICLE / f for f in EXPORT_FILES] + [EXPORTS / "tire-library" / "tires.json"]
     elif test == "plates":
         script = "test_plates.py"
         args = ["--python", str(HERE / script), "--", str(REPO / "blender"), str(EXPORTS / "murcielago"),
                 str(EXPORTS / "plate-library"), str(OUT / "plates")]
         data = [EXPORTS / "murcielago" / f for f in EXPORT_FILES] + [EXPORTS / "plate-library" / "plates.json"]
+    elif test == "plates:heat":
+        script = "test_plates.py"
+        args = ["--python", str(HERE / script), "--", str(REPO / "blender"), str(HEAT / HEAT_VEHICLE), str(EXPORTS / "plate-library"),
+                str(OUT / "plates-heat")]
+        data = [HEAT / HEAT_VEHICLE / f for f in EXPORT_FILES] + [EXPORTS / "plate-library" / "plates.json"]
     elif test == "conditions":
         script = "test_conditions.py"
         args = ["--python", str(HERE / script), "--", str(REPO / "blender"), str(EXPORTS / "murcielago"), str(OUT / "conditions")]
@@ -157,9 +171,9 @@ def plan(test):
         data = [EXPORTS / "murcielago" / f for f in EXPORT_FILES] + [EXPORTS / "rim-library" / "rims.json"]
     elif test == "rims:heat":
         script = "test_rims.py"
-        args = ["--python", str(HERE / script), "--", str(REPO / "blender"), str(HEAT / HEAT_VEHICLE), str(HEAT / "rim-library"),
+        args = ["--python", str(HERE / script), "--", str(REPO / "blender"), str(HEAT / HEAT_VEHICLE), str(EXPORTS / "rim-library"),
                 str(OUT / "rims-heat")]
-        data = [HEAT / HEAT_VEHICLE / f for f in EXPORT_FILES] + [HEAT / "rim-library" / "rims.json"]
+        data = [HEAT / HEAT_VEHICLE / f for f in EXPORT_FILES] + [EXPORTS / "rim-library" / "rims.json"]
     elif test == "static":
         script = "test_static.py"
         args = ["--python", str(HERE / script), "--", str(REPO / "blender"), str(EXPORTS / "murcielago"), str(OUT / "static")]
@@ -230,7 +244,7 @@ def main(argv):
         else:
             tests.append(a)
     if not tests:
-        tests = ["existing", "fresh", "nodes", "tires"] + ["plates"] * (EXPORTS / "plate-library" / "plates.json").is_file() + ["conditions", "paint", "twocars", "static"] + ["heat"] * (HEAT / HEAT_VEHICLE / "manifest.json").is_file() + ["liveries"] * (EXPORTS / "murcielago" / "liveries" / "liveries.json").is_file() + ["rims"] * (EXPORTS / "rim-library" / "rims.json").is_file() + ["rims:heat"] * (HEAT / "rim-library" / "rims.json").is_file() + ["vehicle:" + v for v in VEHICLES if (EXPORTS / v / "manifest.json").is_file()] + ["vehicle:heat/" + v for v in HEAT_VEHICLES if (HEAT / v / "manifest.json").is_file()]
+        tests = ["existing", "fresh", "nodes", "tires"] + ["plates"] * (EXPORTS / "plate-library" / "plates.json").is_file() + ["conditions", "paint", "twocars", "static"] + ["heat"] * (HEAT / HEAT_VEHICLE / "manifest.json").is_file() + ["liveries"] * (EXPORTS / "murcielago" / "liveries" / "liveries.json").is_file() + ["rims"] * (EXPORTS / "rim-library" / "rims.json").is_file() + [t + ":heat" for t in ("tires", "rims", "plates") if (EXPORTS / LIBRARY_OF[t] / LIBRARY_INDEX[t]).is_file() and (HEAT / HEAT_VEHICLE / "manifest.json").is_file()] + ["vehicle:" + v for v in VEHICLES if (EXPORTS / v / "manifest.json").is_file()] + ["vehicle:heat/" + v for v in HEAT_VEHICLES if (HEAT / v / "manifest.json").is_file()]
     if "fresh" in tests:
         # The install test always checks the current code: rebuild the ZIP first (a few seconds).
         subprocess.run([sys.executable, "-I", str(REPO / "tools" / "package_release.py")], check=True, stdout=subprocess.DEVNULL)

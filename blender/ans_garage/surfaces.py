@@ -376,6 +376,12 @@ def profile_slot(obj, index, slot, material, state, export_path, documents, basi
         caches[("runtime", str(car))] = P.runtime_values(car)
     images = caches[ikey]
     runtime, runtime_notes, assembly_doc = caches[("runtime", str(car))]
+    if assembly_doc is not None and games.of(assembly_doc) != games.of(state):
+        # A library part of the other game on this car: the car's values, keyed as the part's shaders key them.
+        rkey = ("runtime", str(car), games.of(state))
+        if rkey not in caches:
+            caches[rkey] = P.runtime_for(runtime, games.of(assembly_doc), games.of(state))
+        runtime = caches[rkey]
 
     tint_fields = {f for f, _ in P.TINT_FIELDS}
 

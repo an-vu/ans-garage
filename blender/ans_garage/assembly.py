@@ -108,7 +108,11 @@ HEAT_NOTES = (
     "formula. The sizes the game feeds them (from the tire configuration and the rim's BrakeDiscRatio), which wheels "
     "count as right-side and the tire's sidewall size are taken as measured in NFS Unbound: unchecked in NFS Heat.",
     "Grilles are built from the surface values in NFS Heat's own lit programs. Their metalness is scaled by an engine "
-    "constant (b0 row 1.x) taken as captured in NFS Unbound (1): unchecked in NFS Heat.") + STANDING_NOTES[1:]
+    "constant (b0 row 1.x) taken as captured in NFS Unbound (1): unchecked in NFS Heat.",
+    "Library tires, rims, plates and plate frames are NFS Unbound's (one library for both games). Tires and rims are "
+    "built by NFS Unbound's shaders with this car's rim colours; plates by NFS Heat's plate shader, with the text "
+    "colour NFS Unbound reads from the plate's picture. Many of them aren't in NFS Heat, and NFS Heat's own tires and "
+    "the plates only it has aren't in the library.") + STANDING_NOTES[1:]
 
 
 def standing_notes(game):

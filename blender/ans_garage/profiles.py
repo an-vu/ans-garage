@@ -92,6 +92,31 @@ def parameter_key(parameter):
 
 
 # ------------------------------------------------------------------ runtime vehicle inputs
+_PARAMETER_NAMES = {}
+
+
+def parameter_names(game):
+    """({key: name}, {name: key}) of the external parameters of a game's shaders, lower case."""
+    if game not in _PARAMETER_NAMES:
+        by_key, by_name = {}, {}
+        for profile in profiles(game)["Profiles"].values():
+            for entry in profile["Entries"]:
+                for e in entry["Externals"]:
+                    by_key.setdefault(e["Key"].casefold(), e["Name"].casefold())
+                    by_name.setdefault(e["Name"].casefold(), e["Key"].casefold())
+        _PARAMETER_NAMES[game] = (by_key, by_name)
+    return _PARAMETER_NAMES[game]
+
+
+def runtime_for(runtime, car_game, part_game):
+    """A car's runtime values keyed for a part built by another game's shaders (a library part): each game keys its
+    parameters its own way (GUIDs, 32-bit handles), so they meet by parameter name."""
+    if car_game == part_game:
+        return runtime
+    names, keys = parameter_names(car_game)[0], parameter_names(part_game)[1]
+    return {keys[names[k]]: v for k, v in runtime.items() if k in names and names[k] in keys}
+
+
 def runtime_values(assembly_path):
     """{parameter key: [x, y, z, w?]} from RaceVehicleCustomizationComponentData keys and RaceVehicleItemData values."""
     if not assembly_path or not Path(assembly_path).is_file():

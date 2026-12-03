@@ -35,9 +35,9 @@ namespace AnsGarage
         private static volatile bool cancelled;
         private static volatile Batch running;
 
-        // NFS Heat: the shader textures and the rims. Its tires and plates aren't read by the Blender add-on yet (its tire
-        // items are named another way; the plate rules were read in NFS Unbound's shaders and data only).
-        private static bool Offered(int part) { return Core.Game != "heat" || part == 0 || part == 2; }
+        // NFS Heat: its shader textures only. The Blender add-on takes the tires, rims and plates of every car from
+        // NFS Unbound's export (one library for both games), so NFS Heat's own aren't exported.
+        private static bool Offered(int part) { return part == 0 || Core.Game != "heat"; }
 
         public static void ThrowIfCancelled() { if (cancelled) throw new OperationCanceledException(); }
 
@@ -100,7 +100,7 @@ namespace AnsGarage
                 layout.Controls.Add(new Label { AutoSize = true, Margin = new Padding(0, 0, 0, 8),
                     Text = "What every car can use. Export it once into one folder; the Blender add-on\n" +
                            "finds it there (its preferences: Shared parts folder)." });
-                var boxes = Labels.Select((label, i) => new CheckBox { Text = Offered(i) ? label : label + " (NFS Unbound only)",
+                var boxes = Labels.Select((label, i) => new CheckBox { Text = Offered(i) ? label : label + " (from NFS Unbound, for both games)",
                     Checked = Ticked[i] && Offered(i), Enabled = Offered(i), AutoSize = true }).ToList();
                 foreach (var b in boxes) layout.Controls.Add(b);
                 var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, AutoSize = true, Margin = new Padding(0, 8, 0, 0) };

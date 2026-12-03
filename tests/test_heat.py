@@ -84,20 +84,22 @@ check("Paint colour control holds the stock colour", group is not None and all(
     abs(a - b) < 1e-6 for a, b in zip(P.runtime_rgb(group).default_value[:3], paint.get("Value", [9, 9, 9]))))
 check("No paint finish control", P.runtime_group(scope, "Ext_Carpaint_Material") is None)
 
-# Shared parts by game: Heat's shader textures and rims are found, and none of the libraries only read for NFS Unbound.
+# Shared parts by game: NFS Heat's export holds its shader textures; the part libraries are NFS Unbound's (not in this folder).
 shared = str(export.parent)
 status = addon.library_status(shared, "heat")
-check("Shared parts folder: NFS Heat's shader textures and rims found", [label for label, _ in status] == ["Shader textures", "Rims"]
+check("Shared parts folder: NFS Heat's shader textures found", [label for label, _ in status] == ["Shader textures"]
       and all(found for _, found in status) and addon.library_folder(bpy.context, "shader", "heat"), status)
-check("No tire or plate library for an NFS Heat car", not any(
-    addon.library_folder(bpy.context, kind, "heat") for kind in ("tire", "plate"))
+check("Part libraries are NFS Unbound's: none in a folder with NFS Heat's export only", not any(
+    addon.library_folder(bpy.context, kind, "heat") for kind in ("tire", "rim", "plate"))
     and not addon.library_folder(bpy.context, "shader", "unbound"))
 notes = [text for _, _, text in addon.car_notes(bpy.context, root)]
-check("The car's section says what isn't read for NFS Heat yet", any("NFS Heat: tires, license plates, liveries, paint finishes and dirt" in n for n in notes), notes)
+check("The car's section says what isn't read for NFS Heat yet", any("NFS Heat: liveries, paint finishes and dirt" in n for n in notes), notes)
 
 # What is only read for NFS Unbound stays off.
 check("No dirt, dust and wet sliders", not any(prop in bpy.context.scene for _, prop, _ in P.CONDITIONS.values()))
-check("License plate left as the car has it, and said so", "NFS Heat's plates aren't read yet" in text)
+check("Without the part libraries the plate stays the car's placeholder, and the report says so",
+      "The car's placeholder: no shared parts folder set at import" in text)
+check("Report says the library parts are NFS Unbound's", "are NFS Unbound's (one library for both games)" in text)
 check("Report states what is unchecked in NFS Heat", "unchecked in NFS Heat" in text)
 
 

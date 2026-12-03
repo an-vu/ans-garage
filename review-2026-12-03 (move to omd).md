@@ -293,3 +293,14 @@ The other five cars both games have were exported from Heat and imported: Ford G
 - [x] Fixed in the plugin: with Heat loaded, parts shown as not offered were still exported when their tick was left on.
 - [ ] Left for Heat: tires, plates and frames, liveries, paint finishes, dirt/dust/wet; the frame capture items.
 - Rule for finishing Heat: switch the existing feature on; a table entry only where Heat's data differs; new code only where its shader does something Unbound's doesn't.
+
+## 1.6.0: one part library for both games (2026-12-03)
+
+- [x] **Decision (An):** parts shared between the games are an exception to "only what the game does". A Heat car takes tires, rims, plates and frames from Unbound's library; nothing is exported or kept twice.
+- [x] Heat needs only its shader textures exported. The separate Heat rim library of 1.5.0 is gone.
+- [x] Tires and rims on a Heat car: built by Unbound's shaders, reading the car's own rim colours (values matched by parameter name).
+- [x] Plates on a Heat car: Heat's own plate shader with the library picture; the text colour is taken from the picture's corner texel, as Unbound's shader does. Checked in a render: same plate and text on both games' Audi S5.
+- [x] The stock plate is found by its picture. Heat cars are sold with the Florida plate and the text "HEAT".
+- **Correction:** Heat has 23 plates, not 13. 10 are in the library; 13 are Heat-only and not available (Xbox, Origin, Rivals, NFS16, Dog Tag, NFS Insider, Newsletter, Cop, Payback, Origin Premier, Most Wanted, Underground, Underground 2).
+- [ ] Not in the library: Heat's own tire models, one Heat rim model (Fifteen52 Mullet 2pc), the 13 Heat-only plates. A small "Heat extras" library would cover them.
+- [ ] Left for Heat: liveries, paint finishes, dirt/dust/wet; the frame capture items.

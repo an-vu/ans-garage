@@ -18,6 +18,10 @@ from pathlib import Path
 STOCK = "Stock"
 PLATE_SHADER = "licenseplate_max"
 PLATE_PARAMETER = "Ext_T_LicensePlate_Diffuse"  # the library's plates.json "Parameter"
+# NFS Heat's plate shader takes the text colour as a parameter. NFS Unbound's reads it from the plate's own picture, the
+# texel at uv (0, 0), and the library's pictures are NFS Unbound's: on a car whose plate shader has the parameter, a
+# library plate sets it to that texel.
+TEXT_COLOUR = "TextColor"
 
 
 def load_index(folder):
@@ -29,25 +33,30 @@ def load_index(folder):
 
 
 def game_stock(root):
-    """{"Plate": library key or None, "Frame": library frame item leaf or None (no frame item), "Text": text} of the
-    car as the game sells it, from its assembly data."""
+    """{"Plate": the plate item's name after "licenseplatebackground_" or None, "Texture": its picture's asset (exports
+    since 1.6.0) or None, "Frame": library frame item leaf or None (no frame item), "Text": text} of the car as the
+    game sells it, from its assembly data."""
     try:
         data = json.loads(Path(root["unbound_assembly_path"]).read_text(encoding="utf-8-sig"))
     except (KeyError, OSError, ValueError):
-        return {"Plate": None, "Frame": None, "Text": None}
+        return {"Plate": None, "Texture": None, "Frame": None, "Text": None}
     cars = [n for n in data.get("Nodes", []) if n.get("Type") == "RaceVehicleItemData"]
     car = next((n for n in cars if n.get("Id") == data.get("StockItem")), cars[0] if cars else None)
     raw = (car or {}).get("Raw") or {}
     leaves = [(s.get("Asset") or "").rsplit("/", 1)[-1].lower() for s in raw.get("SubItems") or []]
     plate = next((l[len("licenseplatebackground_"):] for l in leaves if l.startswith("licenseplatebackground_")), None)
     frame = next((l for l in leaves if l.startswith("licenseplateframe_")), None)
-    return {"Plate": plate, "Frame": frame, "Text": raw.get("DefaultLicensePlateText")}
+    return {"Plate": plate, "Texture": (data.get("StockPlate") or {}).get("Texture"), "Frame": frame,
+            "Text": raw.get("DefaultLicensePlateText")}
 
 
 def stock_plate(root, index):
-    """The library plate the game shows on this car, or None (no library, or not in it)."""
-    key = game_stock(root)["Plate"]
-    return next((p for p in (index or {}).get("Plates", []) if p["Key"] == key), None)
+    """The library plate the game shows on this car, or None (no library, or not in it): the one with the stock plate's
+    picture (NFS Heat numbers its plate items), else the one named like the plate item (NFS Unbound's are)."""
+    stock, plates = game_stock(root), (index or {}).get("Plates", [])
+    if stock["Texture"]:
+        return next((p for p in plates if p["Texture"].casefold() == stock["Texture"].casefold()), None)
+    return next((p for p in plates if p["Key"] == stock["Plate"]), None)
 
 
 def stock_frame(root, index):
@@ -63,6 +72,51 @@ def stock_frame(root, index):
 def _addon():
     import importlib
     return importlib.import_module(__package__)
+
+
+def takes_text_colour(root):
+    """Whether the plate shader of the car's game has the text colour parameter."""
+    profiles = _addon().surfaces_module().profiles_module()
+    game = _addon().car_game(root)
+    return any(e["Name"] == TEXT_COLOUR for p in profiles.profiles(game)["Profiles"].values()
+               if (p.get("Name") or p["Shader"]).lower().endswith(PLATE_SHADER) for entry in p["Entries"] for e in entry["Externals"])
+
+
+def text_colour(folder, texture):
+    """A library plate's text colour as a shader sees it (sRGB linearized): the texel of its picture at uv (0, 0)."""
+    import bpy
+    import numpy as np
+    textures = Path(folder).resolve() / "textures"
+    index = json.loads((textures / "textures.json").read_text(encoding="utf-8-sig"))
+    record = next((t for t in index["Textures"] if t.get("Path")
+                   and any(a["Asset"].casefold() == texture.casefold() for a in t.get("Aliases", []))), None)
+    if record is None:
+        raise ValueError("Plate picture %s is not in the library" % texture)
+    image = bpy.data.images.load(str(textures / record["Path"]))
+    width, height = image.size
+    pixels = np.empty(width * height * 4, dtype=np.float32)
+    image.pixels.foreach_get(pixels)
+    srgb = "SRGB" in (record.get("Format") or "").upper() and not image.is_float
+    bpy.data.images.remove(image)  # read only: the plate's material loads the picture itself
+    # Blender's rows start at the bottom: the game's uv (0, 0) is the first texel of the top row.
+    colour = [float(c) for c in pixels.reshape(height, width, 4)[height - 1, 0, :3]]
+    if srgb:
+        colour = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in colour]
+    return colour
+
+
+def set_parameters(obj, values):
+    """Merge parameter overrides into a plate part (None removes one): the text and the text colour keep each other's."""
+    current = json.loads(obj.get("unbound_parameter_overrides_json", "{}"))
+    for name, value in values.items():
+        if value is None:
+            current.pop(name, None)
+        else:
+            current[name] = value
+    if current:
+        obj["unbound_parameter_overrides_json"] = json.dumps(current, sort_keys=True)
+    elif "unbound_parameter_overrides_json" in obj:
+        del obj["unbound_parameter_overrides_json"]
 
 
 def plate_slots(root):
@@ -100,8 +154,10 @@ def apply_plate(root, key, folder):
     if not slots:
         raise ValueError("This car has no license plate")
     surfaces = _addon().surfaces_module()
+    colour = text_colour(folder, plate["Texture"]) if plate and takes_text_colour(root) else None
     for o, i in slots:
         surfaces.set_texture_overrides(o, {PLATE_PARAMETER: plate["Texture"] if plate else None})
+        set_parameters(o, {TEXT_COLOUR: colour})
         if plate:
             o["unbound_override_textures"] = str(Path(folder).resolve() / "textures")
         elif index is None and "unbound_override_textures" in o:
@@ -161,7 +217,7 @@ def apply_text(root, text):
     profiles = _addon().surfaces_module().profiles_module()
     values = profiles.plate_text_values(text)
     for o, _ in slots:
-        o["unbound_parameter_overrides_json"] = json.dumps(values)
+        set_parameters(o, values)
     root["ans_garage_plate_text"] = clean_text(text)
     return _rebuild(slots)
 

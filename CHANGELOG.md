@@ -2,6 +2,23 @@
 
 Older Frosty plugin history: `frosty/AnsGarage/CHANGELOG.md`.
 
+## 1.6.0
+
+One part library for the cars of both games. NFS Heat cars take their library tires, rims, plates and plate frames from NFS Unbound's export, so nothing is exported or kept twice. This replaces 1.5.0's separate NFS Heat rim library.
+
+- **An exception to "only what the game does", on purpose:** a part from the library can be one the car's own game doesn't have (a California plate or a Falken tire on an NFS Heat car). Each NFS Heat car's report says so.
+- **What NFS Heat needs exported now:** its shader textures only (`AnsGarage_Heat_ShaderTextures`). Export shared parts with NFS Heat loaded offers nothing else; the other parts are marked "(from NFS Unbound, for both games)".
+- **Tires and rims** on an NFS Heat car are built by NFS Unbound's shaders, as on an NFS Unbound car, and read the car's own rim colours. The two games key their shader parameters differently (GUIDs, 32-bit handles), so a car's runtime values reach a part of the other game by parameter name (`profiles.runtime_for`).
+- **Plates and frames** go on the car's own plate, drawn by NFS Heat's plate shader: the same picture and text parameters as NFS Unbound's. One difference: NFS Unbound's shader reads the text colour from the plate's picture (the texel at uv 0, 0), NFS Heat's takes it as a parameter (`TextColor`), which a library plate sets to that texel. The plate text is encoded the same way (checked in a render of the same plate and text on both games' Audi S5).
+- **The plate a car is sold with** is found by its picture: exports since 1.6.0 record it (`StockPlate` in `assembly.json`). NFS Heat numbers its plate items; its cars are sold with item 12, the Florida plate, and the text "HEAT". An NFS Heat car exported before 1.6.0 keeps the mesh's placeholder plate until it is exported again.
+- **What the two games have in common** (measured):
+  - rims: 108 of NFS Heat's 110 rim meshes exist in NFS Unbound under the same name; 93 have the same geometry; 345 of 371 textures are identical. Only one NFS Heat rim model isn't in NFS Unbound's library (Fifteen52 Mullet 2pc);
+  - plates: NFS Heat has 23 plate items; 10 show a plate that is also in the library (three with another design there: Florida, Deluxe, Palmont City). The 13 only NFS Heat has aren't in the library (Xbox, Origin, Rivals, NFS16, Dog Tag, NFS Insider, Newsletter, Cop, Payback, Origin Premier, Most Wanted, Underground, Underground 2);
+  - tires: nothing in common (NFS Heat's own tire models aren't in the library);
+  - shader textures: 27 of NFS Heat's 92 are identical to NFS Unbound's; each game keeps its own.
+- **Still not read for NFS Heat:** liveries, paint finishes, dirt, dust and wet.
+- **Tests:** the tires, rims and plates tests run on a car of either game with the one library (`tires:heat`, `rims:heat`, `plates:heat`: 22, 16 and 19 checks, the same as for NFS Unbound).
+
 ## 1.5.0
 
 Rims for NFS Heat cars: the rim library that NFS Unbound cars have, switched on for NFS Heat. No second rim code.
