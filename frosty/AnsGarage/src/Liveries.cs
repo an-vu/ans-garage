@@ -205,7 +205,13 @@ namespace AnsGarage
                     if (form.ShowDialog() != DialogResult.OK) return;
                     var chosen = Liveries.Checked(box);
                     JObject index = null;
-                    FrostyTaskWindow.Show("An's Garage: add liveries", "Exporting", task => index = Liveries.Export(export, chosen, task));
+                    Exception failed = null;
+                    // Caught inside the task, like the other menus: the window would otherwise lose the error.
+                    FrostyTaskWindow.Show("An's Garage: add liveries", "Exporting", task => {
+                        try { index = Liveries.Export(export, chosen, task); }
+                        catch (Exception ex) { failed = ex; }
+                    });
+                    if (failed != null) { MessageBox.Show("Liveries not added: " + failed.Message, "An's Garage"); return; }
                     MessageBox.Show(((JArray)index["Liveries"]).Count + " liveries in this export now.", "An's Garage");
                 }
             }

@@ -172,7 +172,7 @@ def factor_matrix(factor, s):
     for name, keys in factor["Channels"].items():
         kind, axis = CHANNELS[name]
         values[kind][axis] = track_value(keys, t)
-    return _trs(values["T"], values["R"]) if values else Matrix.Identity(4)
+    return _trs(values["T"], values["R"])
 
 
 # ------------------------------------------------------------------ source graph
@@ -540,8 +540,7 @@ def build(root):
     conv = Matrix(json.loads(root["fbx_to_blender_matrix"]))
     inv = conv.inverted()
     report = {"Controls": [], "Skipped": result["Skipped"], "Issues": issues, "EulerOrder": EULER_ORDER}
-    old = bpy.data.objects.get(root.get("ans_garage_controls", ""))
-    if old is not None:
+    if controls(root)[0] is not None:
         raise ValueError("Moving parts already exist for %s" % root.name)
     if not moving:
         root["ans_garage_moving_parts_json"] = json.dumps(report)
@@ -551,6 +550,10 @@ def build(root):
     controls_obj = bpy.data.objects.new(root.name + " | Moving parts", None)
     controls_obj.empty_display_size = 0.01
     rig.objects.link(controls_obj)
+    # Recorded at once (a build that stops halfway can't be added a second time) and as the object itself, not its
+    # name, so renaming it keeps the sliders.
+    root["ans_garage_controls"] = controls_obj
+    root["ans_garage_moving_parts_json"] = json.dumps(report)
     for c in result["Controls"]:
         controls_obj[c["Key"]] = 0.0
         ui = controls_obj.id_properties_ui(c["Key"])
@@ -666,25 +669,29 @@ def build(root):
     # Body parts: bones PART_<physics part index> of the body armature.
     arm = _body_armature(root)
     phys = next((n for n in data["Nodes"] if n["Type"] == "RaceVehiclePhysicsComponentData"), None)
-    parts = [_ref(p.get("TransformNode")) for p in (phys["Raw"].get("Parts") or [])] if phys else []
+    parts = [_ref(p.get("TransformNode")) for p in (((phys or {}).get("Raw") or {}).get("Parts") or [])]
+    # Each body part and item below is attached on its own: one that fails is a line in the report, the rest still move.
     if arm is not None:
         for index, part in enumerate(parts):
-            comp = moving_owner(g, moving, part) if part else None
-            bone = arm.pose.bones.get("PART_%d" % index)
-            if comp is None or comp not in ends or bone is None:
-                continue
-            # The bone moves relative to its imported pose (which already places parts modelled around their own
-            # origin, e.g. the Murciélago's vents). A bone's Child Of gives empty(s) @ inverse @ pose basis, so with
-            # inverse = empty(modelled)^-1 @ bone rest the bone follows the empty's motion from the modelled pose.
-            rest = world_matrix(arm) @ bone.bone.matrix_local
-            con = bone.constraints.new("CHILD_OF")
-            con.name = "An's Garage moving part"
-            con.target = ends[comp]
-            con.inverse_matrix = (conv @ frames_of[comp] @ inv).inverted() @ rest
-            con.set_inverse_pending = False
-            bone["ans_garage_rest_moves"] = rest_moves.get(comp, False)
-            attached[comp] += 1
-            bones_of[comp].append(bone.name)
+            try:
+                comp = moving_owner(g, moving, part) if part else None
+                bone = arm.pose.bones.get("PART_%d" % index)
+                if comp is None or comp not in ends or bone is None:
+                    continue
+                # The bone moves relative to its imported pose (which already places parts modelled around their own
+                # origin, e.g. the Murciélago's vents). A bone's Child Of gives empty(s) @ inverse @ pose basis, so with
+                # inverse = empty(modelled)^-1 @ bone rest the bone follows the empty's motion from the modelled pose.
+                rest = world_matrix(arm) @ bone.bone.matrix_local
+                con = bone.constraints.new("CHILD_OF")
+                con.name = "An's Garage moving part"
+                con.target = ends[comp]
+                con.inverse_matrix = (conv @ frames_of[comp] @ inv).inverted() @ rest
+                con.set_inverse_pending = False
+                bone["ans_garage_rest_moves"] = rest_moves.get(comp, False)
+                attached[comp] += 1
+                bones_of[comp].append(bone.name)
+            except Exception as exc:
+                issues.append("Body part %d: %s" % (index, exc))
     else:
         issues.append("Body armature not found; body parts stay still")
 
@@ -694,37 +701,36 @@ def build(root):
     for inst in [c for c in bpy.data.collections if c.get("source_blueprint_guid")]:
         if not any(inst.name in p.children for p in _collections(root)):
             continue
-        bp = inst["source_blueprint_guid"]
-        comps = {moving_owner(g, moving, o["Component"]) for o in owners.get(bp, [])}
-        comps.discard(None)
-        if not comps:
-            continue
-        if len(comps) > 1:
-            issues.append("%s: placed on several moving components; kept still" % inst.name)
-            continue
-        comp = comps.pop()
-        if comp not in ends:
-            continue
-        variant = next((p for p in _collections(root) if inst.name in p.children), None)
         try:
+            bp = inst["source_blueprint_guid"]
+            comps = {moving_owner(g, moving, o["Component"]) for o in owners.get(bp, [])}
+            comps.discard(None)
+            if not comps:
+                continue
+            if len(comps) > 1:
+                issues.append("%s: placed on several moving components; kept still" % inst.name)
+                continue
+            comp = comps.pop()
+            if comp not in ends:
+                continue
+            variant = next((p for p in _collections(root) if inst.name in p.children), None)
             if not needs_extent(comp, items.get(variant.get("unbound_item") if variant else None)):
                 continue
-        except Unsupported as exc:
+            rest = conv @ frames_of[comp] @ inv
+            for o in inst.all_objects:
+                if o.parent is None or o.parent.name not in inst.all_objects:
+                    matrix = world_matrix(o)
+                    o["ans_garage_rest_matrix_json"] = json.dumps([list(r) for r in matrix])
+                    o["ans_garage_rest_moves"] = rest_moves.get(comp, False)
+                    o.parent = ends[comp]
+                    o.matrix_parent_inverse = rest.inverted()
+                    o.matrix_basis = matrix
+            ys = [(world_matrix(o) @ Vector(c)).y for o in inst.all_objects if o.type == "MESH" for c in o.bound_box]
+            if ys:
+                centres[comp].append(sum(ys) / len(ys))
+            attached[comp] += 1
+        except Exception as exc:  # Unsupported included (AnimationExtent between 0 and 1)
             issues.append("%s: %s" % (inst.name, exc))
-            continue
-        rest = conv @ frames_of[comp] @ inv
-        for o in inst.all_objects:
-            if o.parent is None or o.parent.name not in inst.all_objects:
-                matrix = world_matrix(o)
-                o["ans_garage_rest_matrix_json"] = json.dumps([list(r) for r in matrix])
-                o["ans_garage_rest_moves"] = rest_moves.get(comp, False)
-                o.parent = ends[comp]
-                o.matrix_parent_inverse = rest.inverted()
-                o.matrix_basis = matrix
-        ys = [(world_matrix(o) @ Vector(c)).y for o in inst.all_objects if o.type == "MESH" for c in o.bound_box]
-        if ys:
-            centres[comp].append(sum(ys) / len(ys))
-        attached[comp] += 1
     for comp, y in _group_centres(arm, {b for names in bones_of.values() for b in names}).items():
         for c, names in bones_of.items():
             if comp in names:
@@ -750,7 +756,6 @@ def build(root):
             front[pair(c)] = min(front.get(pair(c), c["Y"]), c["Y"])
     report["Controls"].sort(key=lambda c: (pair(c) not in front, front.get(pair(c), 0.0), pair(c),
                                            c["Label"] == "Airbrake", not c["Label"].startswith("Left ")))
-    root["ans_garage_controls"] = controls_obj.name
     root["ans_garage_moving_parts_json"] = json.dumps(report)
     layer = _layer(bpy.context.view_layer.layer_collection, rig)
     if layer is not None:
@@ -800,7 +805,7 @@ def _layer(layer, collection):
 def controls(root):
     """(controls object, [control dicts]) of a vehicle with moving parts, else (None, [])."""
     import bpy
-    obj = bpy.data.objects.get(root.get("ans_garage_controls", ""))
-    if obj is None:
+    obj = root.get("ans_garage_controls")
+    if not isinstance(obj, bpy.types.Object):
         return None, []
     return obj, json.loads(root.get("ans_garage_moving_parts_json") or "{}").get("Controls", [])

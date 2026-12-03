@@ -46,32 +46,6 @@ def key(value):
     return hashlib.sha256(canonical(value).encode()).hexdigest()
 
 
-def uv_bindings(section):
-    """Mirror Frosty FBXExporter: stream order, then declaration order, not suffix.
-
-    RadiosityTexCoord consumes an ordinal too. DisplacementMapTexCoord is ignored
-    by the native exporter. New manifests supply the exact exporter traversal.
-    """
-    if "FbxUvBindings" in section:
-        return section["FbxUvBindings"]
-    attrs = section.get("VertexAttributes", section.get("UvAttributes", []))
-    seen = set()
-    result = []
-    handled = {"Unknown", "Pos", "BinormalSign", "Normal", "Binormal", "Tangent",
-               "TangentSpace", "Color0", "Color1", "DisplacementMapTexCoord"}
-    for attr in sorted(attrs, key=lambda a: a.get("StreamIndex", 0)):
-        usage = attr["Usage"]
-        regular = bool(re.fullmatch(r"TexCoord[0-7]", usage))
-        extra = usage not in handled and attr.get("Format") in ("Half2", "Float2", "Short2N")
-        if usage in seen or not (regular or usage == "RadiosityTexCoord" or extra):
-            continue
-        ordinal = len(result)
-        result.append({"SourceUsage": usage, "BlenderLayer": "UVChannel" + str(ordinal) if regular else usage,
-                       "Evidence": "Frosty FBXExporter stream/declaration order; legacy manifest reconstruction"})
-        seen.add(usage)
-    return result
-
-
 class Resolver:
     def __init__(self, document):
         if document.get("Schema") != 1:
@@ -318,17 +292,11 @@ def principled_group(family):
         if socket is None:
             continue
         socket_type = {"RGBA": "NodeSocketColor", "VECTOR": "NodeSocketVector"}.get(socket.type, "NodeSocketFloat")
-        if hasattr(group, "interface"):
-            interface = group.interface.new_socket(name=n, in_out="INPUT", socket_type=socket_type)
-        else:
-            interface = group.inputs.new(socket_type, n)
+        interface = group.interface.new_socket(name=n, in_out="INPUT", socket_type=socket_type)
         if hasattr(socket, "default_value"):
             interface.default_value = socket.default_value
         group.links.new(inputs.outputs[n], socket)
-    if hasattr(group, "interface"):
-        group.interface.new_socket(name="BSDF", in_out="OUTPUT", socket_type="NodeSocketShader")
-    else:
-        group.outputs.new("NodeSocketShader", "BSDF")
+    group.interface.new_socket(name="BSDF", in_out="OUTPUT", socket_type="NodeSocketShader")
     group.links.new(principled.outputs["BSDF"], output.inputs["BSDF"])
     inputs.location = (-300, 0)
     output.location = (300, 0)
@@ -496,7 +464,7 @@ def reconstruct_steps(filepath, objects=None):
                 for i, material in enumerate(materials):
                     obj.material_slots[i].link = "OBJECT"
                     obj.material_slots[i].material = material
-                bindings = uv_bindings(section)
+                bindings = section["FbxUvBindings"]  # the exporter's own traversal of Frosty's FBX UV layers
                 missing = [b["BlenderLayer"] for b in bindings if b["BlenderLayer"] not in obj.data.uv_layers]
                 if missing:
                     diagnostics.append({"Object": obj.name, "Issue": "Expected source UV layers missing", "Layers": missing})

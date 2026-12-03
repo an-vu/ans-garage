@@ -31,6 +31,7 @@ namespace AnsGarage
                     var batch=new Batch(manifest.Scope,"",folder);
                     batch.Manifest.Meshes.AddRange(manifest.Meshes);
                     var assembly=new AssemblyRun(batch.Manifest,folder) {Blueprint=manifest.Blueprint,Item=manifest.Item};
+                    string failed=null;
                     FrostyTaskWindow.Show("Vehicle assembly","Reading vehicle blueprint",task=> {
                         try {
                             assembly.Run(); manifest.Errors.RemoveAll(e=>e.StartsWith("Assembly:"));
@@ -38,17 +39,21 @@ namespace AnsGarage
                                 if(assembly.Cancel)break;
                                 batch.ExportAdditional(mesh,task);
                             }
-                            // Keep the user's geometry manifest and its statuses; only append newly resolved meshes.
+                            // Keep the user's geometry manifest and its statuses; only append newly resolved meshes,
+                            // and the errors of exporting them.
                             foreach(var mesh in batch.Manifest.Meshes.Where(m=>!manifest.Meshes.Any(old=>old.Id==m.Id)))
                                 manifest.Meshes.Add(mesh);
+                            manifest.Errors.AddRange(batch.Manifest.Errors);
                             var materials=new MaterialRun(folder,manifest.Scope);
                             foreach(var mesh in manifest.Meshes) {if(assembly.Cancel){materials.Cancel=true;break;}materials.Process(mesh);}
                             materials.Save(true);
                             MaterialRun.WriteJson(dialog.FileName,JObject.FromObject(manifest));
-                        } catch(Exception ex) {assembly.Issue("run",ex.Message);}
+                        } catch(Exception ex) {assembly.Issue("run",ex.Message);failed=ex.Message;}
                         finally {assembly.Save();}
                     },true,task=>assembly.Cancel=true);
-                    System.Windows.Forms.MessageBox.Show("Assembly data saved. Review assembly.json and assembly.log.\n"+folder,"An's Garage");
+                    System.Windows.Forms.MessageBox.Show(failed!=null ? "Assembly not added: "+failed+"\nSee assembly.log.\n"+folder
+                        : assembly.Cancel ? "Cancelled. See assembly.log.\n"+folder
+                        : "Assembly data saved. Review assembly.json and assembly.log.\n"+folder,"An's Garage");
                 }
             } catch(Exception ex) {System.Windows.Forms.MessageBox.Show(ex.Message,"An's Garage");}
         }); } }
@@ -188,7 +193,7 @@ namespace AnsGarage
                 (Core.InScope(e.Name,manifest.Scope) || manifest.Meshes.Any(m=>Core.InScope(m.Asset,Path.GetDirectoryName(e.Name).Replace('\\','/'))))).ToList();
             if(!string.IsNullOrEmpty(Blueprint)) candidates=candidates.Where(e=>string.Equals(e.Name,Blueprint,StringComparison.OrdinalIgnoreCase)).ToList();
             if(candidates.Count!=1)throw new InvalidDataException("Expected one matching RaceVehicleBlueprint; found "+candidates.Count+
-                (candidates.Count>1?" ("+string.Join(", ",candidates.Select(c=>c.Name))+"). Choose the vehicle with Choose vehicle...":". Use one vehicle folder."));
+                (candidates.Count>1?" ("+string.Join(", ",candidates.Select(c=>c.Name))+"). Export the car with Export vehicle... and pick it with Choose vehicle...":". Use one vehicle folder."));
             var vehicle=candidates[0];var asset=Load(vehicle.Guid);var root=asset.RootObject;
             var objects=asset.Objects.ToList();
             Document["Vehicle"]=new JObject {{"Asset",vehicle.Name},{"FileGuid",vehicle.Guid},{"Node",Capture(vehicle.Guid,root)}};

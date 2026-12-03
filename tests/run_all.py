@@ -1,14 +1,16 @@
 """Run the Blender test suite with paths from settings.json.
 
 usage: python tests/run_all.py [full|quick] [--jobs N] [test ...]
-  test: existing, fresh, nodes, tires, plates, conditions, paint, liveries, rims, static, vehicle:<export folder name>
-  (no tests)  every test: existing, fresh, nodes, tires, plates, conditions, paint, liveries, rims, static and each vehicle in VEHICLES that is exported
+  test: existing, fresh, nodes, tires, plates, conditions, paint, twocars, liveries, rims, static, vehicle:<export folder name>
+  (no tests)  every test: existing, fresh, nodes, tires, plates, conditions, paint, twocars, liveries, rims, static and each vehicle in VEHICLES that is exported
   quick       nodes and vehicle:murcielago only
   full        run even tests whose inputs have not changed since they last passed
   --jobs N    Blender processes at once (default 12: on a 14-core laptop the run then takes as long as its longest test)
 
-A test is skipped when its inputs (test script, the add-on files it uses, its data) are unchanged since it last passed;
-fingerprints are kept in <validation_dir>/latest/test-state.json. "fresh" rebuilds the install ZIP first
+A test is skipped when its inputs are unchanged since it last passed: the test script, the add-on files it uses, its data
+files, every file in the folders it reads (the cars' exports and the shared parts: names, sizes and times) and the
+Blender version. Fingerprints are kept in <validation_dir>/latest/test-state.json. A test that runs longer than
+TIMEOUT seconds fails. "fresh" rebuilds the install ZIP first
 (tools/package_release.py). Needs (in test_data_dir): input-merci-tires-0.5.0.blend, Murcielago-Export,
 Murcielago-Export-bare. Results go to <validation_dir>/latest.
 Manual tools in this folder (not run here): render_views.py (studio renders of an assembled car), DialogShot.cs
@@ -41,15 +43,52 @@ VEHICLES = ["murcielago", "bmw-m3e46", "chiron-sport", "mclaren-p1", "diablo-sv"
             "ford-gt", "bmw-m1"]
 QUICK = ["nodes", "vehicle:murcielago"]
 EXPORT_FILES = ("manifest.json", "assembly.json", "materials.json")
+# The shared parts in the exports folder (the tests set it as the shared parts folder).
+LIBRARIES = ("shader-defaults", "tire-library", "rim-library", "plate-library")
+TIMEOUT = 1200
 # Add-on files each test exercises (the whole add-on where it imports a car).
-MATERIALS = ["unbound_profiles.py", "unbound_materials.py", "shader_profiles.json.gz"]
-USES = {"nodes": MATERIALS,
-        "existing": MATERIALS + ["__init__.py", "unbound_surfaces.py", "unbound_assembly.py"]}
+USES = {"nodes": ["unbound_profiles.py", "unbound_materials.py", "shader_profiles.json.gz"]}
 
 
 def addon_files(test):
     names = USES.get(test.split(":")[0])
-    return [ADDON / n for n in names] if names else sorted(p for p in ADDON.iterdir() if p.is_file() and p.suffix in (".py", ".json", ".gz"))
+    return [ADDON / n for n in names] if names else sorted(p for p in ADDON.iterdir() if p.is_file() and p.suffix in (".py", ".json", ".gz", ".txt"))
+
+
+def folders(test):
+    """Folders a test reads beyond its data files: the cars' exports and the shared parts."""
+    if test in ("existing", "nodes"):
+        return [DATA / "Murcielago-Export"]
+    if test == "fresh":
+        return [DATA / "Murcielago-Export", DATA / "Murcielago-Export-bare"]
+    cars = (["murcielago", "diablo-sv"] if test in ("paint", "twocars")
+            else [test.split(":", 1)[1]] if test.startswith("vehicle:") else ["murcielago"])
+    return [EXPORTS / c for c in cars] + [EXPORTS / l for l in LIBRARIES]
+
+
+_STAMPS = {}
+
+
+def folder_stamp(folder):
+    """Every file under a folder by relative path, size and modification time (a re-export changes them)."""
+    if folder not in _STAMPS:
+        h = hashlib.sha256()
+        for base, _, files in sorted(os.walk(folder)):
+            for name in sorted(files):
+                st = os.stat(os.path.join(base, name))
+                h.update(("%s|%d|%d\n" % (os.path.relpath(os.path.join(base, name), folder), st.st_size, st.st_mtime_ns)).encode())
+        _STAMPS[folder] = h.hexdigest()
+    return _STAMPS[folder]
+
+
+_BLENDER_VERSION = []
+
+
+def blender_version():
+    if not _BLENDER_VERSION:
+        out = subprocess.run([BLENDER, "--version"], capture_output=True, text=True, timeout=120).stdout
+        _BLENDER_VERSION.append(out.strip().splitlines()[0] if out.strip() else "unknown")
+    return _BLENDER_VERSION[0]
 
 
 def plan(test):
@@ -64,7 +103,8 @@ def plan(test):
         zipfile = setting("release_dir") / VERSION / ("AnsGarage-Blender-%s.zip" % VERSION)
         args = ["--python", str(HERE / script), "--", str(zipfile), str(OUT / "zip-test"),
                 str(DATA / "Murcielago-Export"), str(DATA / "Murcielago-Export-bare"), str(OUT)]
-        data = [DATA / x / f for x in ("Murcielago-Export", "Murcielago-Export-bare") for f in EXPORT_FILES]
+        data = ([DATA / x / f for x in ("Murcielago-Export", "Murcielago-Export-bare") for f in EXPORT_FILES]
+                + [REPO / "tools" / "package_release.py"])
     elif test == "nodes":
         script = "test_node_compiler.py"
         args = ["--python", str(HERE / script), "--", str(ADDON), str(DATA / "Murcielago-Export" / "materials.json"),
@@ -88,6 +128,11 @@ def plan(test):
         script = "test_paint.py"
         args = ["--python", str(HERE / script), "--", str(REPO / "blender"), str(EXPORTS / "murcielago"), str(EXPORTS / "diablo-sv"),
                 str(OUT / "paint")]
+        data = [EXPORTS / car / f for car in ("murcielago", "diablo-sv") for f in EXPORT_FILES]
+    elif test == "twocars":
+        script = "test_two_cars.py"
+        args = ["--python", str(HERE / script), "--", str(REPO / "blender"), str(EXPORTS / "murcielago"), str(EXPORTS / "diablo-sv"),
+                str(OUT / "two-cars")]
         data = [EXPORTS / car / f for car in ("murcielago", "diablo-sv") for f in EXPORT_FILES]
     elif test == "liveries":
         script = "test_liveries.py"
@@ -119,6 +164,9 @@ def fingerprint(test):
     for path in [HERE / script, HERE / "wheel_fit.py"] + addon_files(test) + data:
         h.update(str(path.name).encode())
         h.update(path.read_bytes() if path.is_file() else b"missing")
+    for folder in folders(test):
+        h.update((folder.name + folder_stamp(folder)).encode())
+    h.update(blender_version().encode())
     return h.hexdigest()
 
 
@@ -135,11 +183,16 @@ def run(test):
     (OUT / "blender-config").mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, BLENDER_USER_CONFIG=str(OUT / "blender-config"))
     with open(log, "w", encoding="utf-8") as f:
-        r = subprocess.run([BLENDER, "--background", "--factory-startup", "--python-exit-code", "1"] + args,
-                           stdout=f, stderr=subprocess.STDOUT, env=env)
+        try:
+            code = subprocess.run([BLENDER, "--background", "--factory-startup", "--python-exit-code", "1"] + args,
+                                  stdout=f, stderr=subprocess.STDOUT, env=env, timeout=TIMEOUT).returncode
+        except subprocess.TimeoutExpired:  # the Blender is stopped; the run goes on
+            code = None
     text = log.read_text(encoding="utf-8", errors="replace")
     summary = [l for l in text.splitlines() if l.startswith(("PASSED", "FAIL "))]
-    return test, r.returncode == 0, time.time() - started, summary[-4:]
+    if code is None:
+        summary.append("FAIL timed out after %d s" % TIMEOUT)
+    return test, code == 0, time.time() - started, summary[-4:]
 
 
 def main(argv):
@@ -157,7 +210,7 @@ def main(argv):
         else:
             tests.append(a)
     if not tests:
-        tests = ["existing", "fresh", "nodes", "tires"] + ["plates"] * (EXPORTS / "plate-library" / "plates.json").is_file() + ["conditions", "paint", "static"] + ["liveries"] * (EXPORTS / "murcielago" / "liveries" / "liveries.json").is_file() + ["rims"] * (EXPORTS / "rim-library" / "rims.json").is_file() + ["vehicle:" + v for v in VEHICLES if (EXPORTS / v / "manifest.json").is_file()]
+        tests = ["existing", "fresh", "nodes", "tires"] + ["plates"] * (EXPORTS / "plate-library" / "plates.json").is_file() + ["conditions", "paint", "twocars", "static"] + ["liveries"] * (EXPORTS / "murcielago" / "liveries" / "liveries.json").is_file() + ["rims"] * (EXPORTS / "rim-library" / "rims.json").is_file() + ["vehicle:" + v for v in VEHICLES if (EXPORTS / v / "manifest.json").is_file()]
     if "fresh" in tests:
         # The install test always checks the current code: rebuild the ZIP first (a few seconds).
         subprocess.run([sys.executable, "-I", str(REPO / "tools" / "package_release.py")], check=True, stdout=subprocess.DEVNULL)

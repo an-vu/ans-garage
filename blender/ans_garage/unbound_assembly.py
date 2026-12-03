@@ -218,7 +218,9 @@ def apply_preset(root, preset):
     root["active_source_preset"] = preset
 
 
-def assemble_existing(manifest_path):
+def assemble_existing(manifest_path, objects):
+    """Assemble the parts `objects` just imported from `manifest_path`. Only these: another car in the scene, a part
+    library or the leftovers of a cancelled import can hold parts with the same mesh Id (shared tires, brakes)."""
     import bpy
     from mathutils import Matrix
     path = Path(manifest_path).resolve()
@@ -233,9 +235,9 @@ def assemble_existing(manifest_path):
         raise ValueError("This assembly is already present. Use the variant controls; no duplicate assembly was created.")
     records = {m["Id"]: m for m in manifest["Meshes"] if m["Status"] == "exported"}
     templates = defaultdict(list)
-    for o in bpy.context.scene.objects:
+    for o in objects:
         key = o.get("unbound_mesh_id")
-        if key in records and not o.get("unbound_assembled"):
+        if key in records:
             templates[key].append(o)
     if data.get("BodyMeshId") not in templates:
         raise ValueError("Import the vehicle's manifest.json first; the body mesh is missing.")

@@ -2,6 +2,25 @@
 
 Older Frosty plugin history: `frosty/AnsGarage/CHANGELOG.md`.
 
+## 1.2.1
+
+- **A second car in the scene no longer takes the first car's parts.** Assembly took as source parts every object in the scene with a matching mesh, and cars share meshes (the generic tires and the single-triangle caliper are in all 11 test cars, the Brembo floating disc in 8). Importing the Diablo after the Murciélago doubled the Diablo's shared tires, discs and calipers, and moved the Murciélago's source parts into the Diablo. The same happened with rim library parts (BBS LM, Work S1 share meshes with the M3 E46's rims) and with the parts left by a cancelled import. Assembly now takes only the parts of the import that is running.
+- **Each car's materials are built on their own.** The per-wheel pass after assembly rebuilt every object in the scene, so a car's report counted the other cars' material slots, listed the rim library's unbuilt templates, and every import rescanned every car. It now builds only the new car.
+- **Paint, tints and rim colours belong to the export, not its folder name.** Two exports with the same folder name in different places (e.g. a re-export into another folder) shared their controls, so repainting one repainted the other. Each part now records the export it was imported from; a moved export folder keeps its controls.
+- **Dirt, dust and wet in every scene.** The controls followed the scene they were first made in, so a car imported into a second scene had sliders that did nothing. They now read the sliders of the scene being shown or rendered.
+- **An import or a dirt/dust/wet rebuild can't lock the sidebar any more.** A rebuild that hit an error (e.g. a part deleted meanwhile), or either one running when a file was opened or a new one made, left the run marked as busy: **Import car…** stayed hidden and every import was refused until Blender restarted.
+- **New libraries show up without restarting Blender.** A library's index was read once per session, so plates or frames exported after the folder was set didn't appear. Indexes are read again when their file changes.
+- **Moving parts can't be added twice, and renaming them keeps the sliders.** A build that stopped halfway left a rig that **Add moving parts** didn't see, so a second one was built; and the sliders were found by the controls object's name. The car now records the object itself, as soon as it exists; a body part or item that can't be attached is a line in the report and the rest still move.
+- **Stock rims after the export folder moved** are refused with the reason, like the other rims (the car's wheels and factory rim sizes are in its export). It said Stock and changed nothing.
+- **The plate's back-to-Stock button** puts the stock plate back; it opened the plate search.
+- **One report per car:** tire and rim brands loaded from the libraries wrote a report of their own ("An's Garage report: bbs").
+- **Shared parts:** see the Frosty changelog (exporting into the same folder again, Cancel, shader textures).
+- Reimport cars to get it.
+- **Tests:**
+  - New **twocars** test: the Murciélago, a library rim, then the Diablo. It checks the first car and the rim library are left as they were, each car holds only its own source parts and no part is doubled, each report counts only its own car, one report per car, and the moving-parts, plate and rim fixes above.
+  - Vehicle tests check each wheel has one tire mesh.
+  - `run_all.py` reruns a test when the Blender version changes, when any file in the folders it reads changes (the cars' exports and the shared parts, by name, size and time), or `package_release.py` (fresh); `existing` covers the whole add-on. A test that runs over 20 minutes fails instead of stopping the run.
+
 ## 1.2.0
 
 - **Headlight and taillight glass is built again** (broken since 1.1.8). Keeping the light tints live left the game's camera exposure (`cb2[44].w`, set at runtime) in many lens formulas, so those lenses weren't built: 5 or 6 per car on the Evija, Chiron, Integra, M3 E46, Taycan and M1, 26 on the 2021 Countach. A lens that can't take its tint live is now built with the car's stock tint (`TintNotLive` in its surface evidence), like dirt, dust and wet and liveries. On the M1, Chiron, Evija and Integra no lens takes it, so they have no headlight or taillight tint control (1.1.8 said their lens shaders don't take the tints: it was this). On the M3 E46 and Taycan the tints change only some lenses. Live tints on every lens need the exposure the game uses in the garage (a frame capture).

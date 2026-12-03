@@ -36,11 +36,11 @@ No game data is stored here: no textures, meshes, shader bytecode or disassembly
 copy settings.example.json ..\settings.json                       # then edit the paths
 powershell -File frosty\AnsGarage\build.ps1                       # Frosty plugin -> bin\
 powershell -File tools\headless\export.ps1 export <vehicle folder> <out dir> [blueprint]
-python tools\shader-compiler\compile_all.py <shader_data_dir>\profiles-agnostic.json --jobs 12
-python tools\package_release.py --profiles <shader_data_dir>\profiles-agnostic.json
-python tests\run_all.py                                           # every test, 12 at a time; unchanged ones skipped
-python tests\run_all.py quick                                     # nodes + Murciélago only
-python tests\run_all.py full                                      # re-run everything (before a release)
+python -I tools\shader-compiler\compile_all.py <shader_data_dir>\profiles-agnostic.json --jobs 12
+python -I tools\package_release.py --profiles <shader_data_dir>\profiles-agnostic.json
+python -I tests\run_all.py                                        # every test, 12 at a time; unchanged ones skipped
+python -I tests\run_all.py quick                                  # nodes + Murciélago only
+python -I tests\run_all.py full                                   # re-run everything (before a release)
 ```
 
 - **Shader compiler input:** `<shader_data_dir>`, made locally from the installed game: `parsed.json`, the program tables, `asm/` (DXC disassembly) and `shader-defaults/`.

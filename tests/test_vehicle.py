@@ -145,7 +145,7 @@ factory_rims = addon.assembly_module().wheels.factory_rims(data)
 blueprint_of = {u["MeshId"]: u["BlueprintGuid"] for u in data["MeshUses"]}
 bpy.context.view_layer.update()
 depsgraph = bpy.context.evaluated_depsgraph_get()
-tires, sizes_exported = {}, True
+tires, tire_meshes, sizes_exported = {}, {}, True
 for w in data["Wheels"]:
     axle = "Front" if w["Facing"]["Front"] else "Rear"
     diameter, width = tire_config["Diameter" + axle], addon.assembly_module().wheels.rim_width(data, tire_config, axle)
@@ -159,6 +159,7 @@ for w in data["Wheels"]:
         sizes_exported &= all(m["MeshGuid"] in blueprint_of.values() for i in infos for m in i["Meshes"])
         for o in inst.all_objects:
             if o.type == "MESH":
+                tire_meshes[w["Name"]] = tire_meshes.get(w["Name"], 0) + 1
                 m = wheel_fit.measure(o, depsgraph) if o.get("unbound_wheel_fit") else None
                 placed = next((i for i in infos if any(x["MeshGuid"] == blueprint_of.get(o.get("unbound_mesh_id")) for x in i["Meshes"])), None)
                 tires[w["Name"]] = m and {"FormulaError": m["FormulaError"],
@@ -166,6 +167,8 @@ for w in data["Wheels"]:
                                           "Bead": [round(m["Radius"][0], 4), round(rim / 2, 4)],
                                           "Width": [round(m["Width"], 4), round(width, 4)],
                                           "Sidewall": [placed and placed["InnerDiameter"], expected["InnerDiameter"]]}
+check("One tire mesh on each wheel (no part doubled)",
+      len(tire_meshes) == len(data["Wheels"]) and all(n == 1 for n in tire_meshes.values()), tire_meshes)
 check("Stock tires fitted per vertex with the game's tire shader formula",
       len(tires) == len(data["Wheels"]) and all(t and t["FormulaError"] < 1e-5 for t in tires.values()), tires)
 check("Stock tires at the car's tire size: tread at the diameter, bead at the rim, width at the rim width",
@@ -251,7 +254,7 @@ if moving and moving["Controls"]:
                   for i, l in enumerate(labels) if "Left " + l[6:] in labels),
           [(c["Label"], c.get("Y")) for c in moving["Controls"]])
 if moving and moving["Controls"]:
-    ctrl = bpy.data.objects[root["ans_garage_controls"]]
+    ctrl = root["ans_garage_controls"]
     bones = [(a, pb) for a in bpy.data.objects if a.type == "ARMATURE" for pb in a.pose.bones
              if any(c.name == "An's Garage moving part" for c in pb.constraints)]
     items = [o for o in root.all_objects if o.get("ans_garage_rest_matrix_json")]

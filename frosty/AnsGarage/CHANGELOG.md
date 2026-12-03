@@ -1,3 +1,11 @@
+# 1.2.1
+
+- **Export shared parts into the same folder again works for tires and rims.** A part already there stopped the move into place, so every tire and rim failed and `tires.json` / `rims.json` weren't rewritten. Parts already there are replaced.
+- **Cancel in Export shared parts works:** the library being exported stops after the part it is writing and keeps its previous index; the libraries after it aren't started. The summary says which were cancelled.
+- **Shader textures that failed for a passing reason are tried again.** Any failed texture counted as done, so a locked file or a full disk once meant the folder was skipped from then on. Only the failures that come from the game data (the two black default textures fail the exact-payload check) count as done. The summary counts exported textures and lists failures apart.
+- **Add liveries** shows the export's own error when it fails (it showed "Object reference not set to an instance of an object").
+- **Add assembly to an existing export** says when it failed or was cancelled (it always said "Assembly data saved"), and keeps the errors of the parts it exported in `manifest.json`. A folder with several vehicles now points to **Export vehicle…** and **Choose vehicle…**.
+
 # 1.2.0
 
 - No changes; version kept in step with An's Garage for Blender 1.2.0.

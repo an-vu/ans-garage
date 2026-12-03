@@ -493,6 +493,7 @@ namespace AnsGarage
             if(HasTextures(target,names)) return;
             var run=new MaterialRun(target,"shader defaults");
             foreach(string name in names) {
+                SharedParts.ThrowIfCancelled();
                 var entry=App.AssetManager.GetEbxEntry(name);
                 if(entry==null) { run.Issue(name,"Texture asset not found"); continue; }
                 try { run.ExportTextureAsset(entry); } catch(Exception ex) { run.Issue(name,ex); }
@@ -500,7 +501,12 @@ namespace AnsGarage
             run.SaveTextureIndex("Exported by An's Garage for Frosty; game data, keep private.");
         }
         // True when the folder's textures.json has every listed asset: exported with its file present, or already tried
-        // and failed (two black default textures always fail the exact-payload check; retrying gives the same result).
+        // and failed in a way that comes from the game data (two black default textures always fail the exact-payload
+        // check; retrying gives the same result). Any other failure (a locked file, a full disk) is tried again.
+        private static bool PermanentFailure(string error)
+        {
+            return error!=null && (error.StartsWith("DDS payload differs") || error.StartsWith("Unsupported native DDS"));
+        }
         private static bool HasTextures(string folder,List<string> names)
         {
             string index=Path.Combine(folder,"textures.json");
@@ -510,7 +516,7 @@ namespace AnsGarage
                 foreach(var t in (Newtonsoft.Json.Linq.JArray)Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(index))["Textures"]) {
                     string path=(string)t["Path"];
                     bool exported=(string)t["Status"]=="exported" && path!=null && File.Exists(Path.Combine(folder,path));
-                    if(!exported && (string)t["Status"]!="unsupported_or_failed") continue;
+                    if(!exported && !((string)t["Status"]=="unsupported_or_failed" && PermanentFailure((string)t["Error"]))) continue;
                     foreach(var a in (Newtonsoft.Json.Linq.JArray)t["Aliases"]??new Newtonsoft.Json.Linq.JArray()) present.Add((string)a["Asset"]);
                 }
                 return names.All(present.Contains);
@@ -549,6 +555,9 @@ namespace AnsGarage
             {
                 new FBXExporter(task).ExportFBX(record.Object,partial,"2014","Meters",false,true,false,skeleton,"binary",mesh);
                 if(!Core.HasBinaryFbxHeader(partial)) throw new IOException("Native FBX export returned without a valid binary FBX header.");
+                // A part exported before (shared parts into the same folder again) is replaced. Delete, then move: the
+                // staging file may be on another drive (accented paths), where File.Replace can't go.
+                if(File.Exists(file)) File.Delete(file);
                 File.Move(partial,file); record.Fbx=relative; record.Status="exported";
             }
             finally { if(File.Exists(partial)) File.Delete(partial); }

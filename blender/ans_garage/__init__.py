@@ -4,7 +4,7 @@ Imports the manifest's exported FBX files without recentering or applying transf
 Source slots are restored, then surfaces are built from compiled source-shader profiles
 (static state) before vehicle assembly. Shaders without a resolved profile stay unconnected and are reported.
 """
-bl_info = {"name": "An's Garage for Blender", "author": "An Vu", "version": (1, 2, 0), "blender": (4, 1, 0),
+bl_info = {"name": "An's Garage for Blender", "author": "An Vu", "version": (1, 2, 1), "blender": (4, 1, 0),
            "location": "File > Import > An's Garage vehicle; 3D View > Sidebar > An's Garage",
            "description": "Import NFS Unbound vehicles exported with An's Garage for Frosty",
            "category": "Import-Export"}
@@ -16,6 +16,20 @@ from pathlib import Path
 
 # The import running in the background of the UI (one at a time): read by the sidebar panel.
 RUN = {}
+
+
+def end_run(context, timer):
+    """Stop the running import or rebuild: its timer, its steps and RUN, so the next one can start. Also when Blender
+    ends it (a new or opened file) or it fails."""
+    if timer is not None:
+        context.window_manager.event_timer_remove(timer)
+    steps = RUN.get("steps")
+    RUN.clear()
+    if steps is not None:
+        try:
+            steps.close()
+        except Exception:
+            pass  # its objects may already be gone with the file they were in
 
 
 class ConsoleProgress:
@@ -110,15 +124,14 @@ _RIM_ITEMS = []
 _VISIBLE = {}
 
 
-def visible_surfaces(context, root=None, ttl=2.0):
-    """(visible material slots, built ones) over the visible assembled meshes of a car (or the scene); cached for
-    `ttl` seconds."""
+def visible_surfaces(root, ttl=2.0):
+    """(visible material slots, built ones) over the visible assembled meshes of a car; cached for `ttl` seconds."""
     import numpy as np
-    key = root.name if root is not None else ""
+    key = root.name
     if key in _VISIBLE and time.time() - _VISIBLE[key][0] < ttl:
         return _VISIBLE[key][1]
     shown = built = 0
-    for o in (root.all_objects if root is not None else context.scene.objects):
+    for o in root.all_objects:
         if o.type != "MESH" or not o.get("unbound_mesh_id") or not o.material_slots or not o.visible_get():
             continue
         idx = np.empty(len(o.data.polygons), np.int32)
@@ -232,14 +245,22 @@ def draw_library_status(layout, folder):
         layout.label(text="Missing ones: Frosty > Tools > An's Garage > Export shared parts...", icon="INFO")
 
 
-def library_index(kind, folder, reload=False):
-    """The library's index (tires.json, plates.json), read once per folder; None if it is not one."""
-    if reload or (kind, folder) not in _LIBRARY_INDEX:
+def library_index(kind, folder):
+    """The library's index (tires.json, plates.json); None if it is not one. Read again when the file changes, so a
+    library exported meanwhile (or an index still being written when it was first read) shows up."""
+    try:
+        stat = (Path(folder) / LIBRARY_FILES[kind]).stat()
+        stamp = (stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        stamp = None
+    cached = _LIBRARY_INDEX.get((kind, folder))
+    if cached is None or cached[0] != stamp:
         try:
-            _LIBRARY_INDEX[(kind, folder)] = LIBRARIES[kind]().load_index(folder)
+            index = LIBRARIES[kind]().load_index(folder)
         except (OSError, ValueError):
-            _LIBRARY_INDEX[(kind, folder)] = None
-    return _LIBRARY_INDEX[(kind, folder)]
+            index = None
+        _LIBRARY_INDEX[(kind, folder)] = (stamp, index)
+    return _LIBRARY_INDEX[(kind, folder)][1]
 
 
 def plate_library(context):
@@ -265,8 +286,8 @@ def liveries_module():
 
 
 def car_scope(root):
-    """Key of a car's runtime controls (paint colour and finish): its export folder name."""
-    return Path(root["unbound_assembly_path"]).parent.name
+    """Key of a car's runtime controls (paint colour and finish): the export folder it was imported from."""
+    return surfaces_module().profiles_module().car_key(Path(root["unbound_assembly_path"]).parent)
 
 
 def animation_module():
@@ -371,7 +392,7 @@ def import_library_parts(manifest):
     """Meshes of a library export (tires, rims) with their source material slots restored: the new objects."""
     import bpy
     before = set(bpy.data.objects)
-    for _ in import_steps(manifest, assemble=False, materials=False):
+    for _ in import_steps(manifest, assemble=False, materials=False, write_report=False):
         pass
     objects = [o for o in bpy.data.objects if o not in before]
     materials_module().reconstruct(manifest, objects)
@@ -499,12 +520,15 @@ def fbx_reader(staging):
     return read
 
 
-def import_steps(filepath, assemble=True, materials=True):
+def import_steps(filepath, assemble=True, materials=True, write_report=True):
     """The vehicle import as a generator: yields (stage, percent, done, total) after each unit of work and returns
-    (count, failures). The sidebar import runs it in short slices so Blender stays responsive."""
+    (count, failures). The sidebar import runs it in short slices so Blender stays responsive. Library imports (tires,
+    rims) write no report."""
     import bpy
     path = Path(filepath).resolve()
     manifest = json.loads(path.read_text(encoding="utf-8-sig"))
+    # Every part remembers the export it came from: the key of its car's runtime controls, kept if the folder moves.
+    scope = surfaces_module().profiles_module().car_key(path.parent)
     records = list(exported_records(manifest))
     # Validate all paths before changing the scene.
     files = {m["Id"]: safe_fbx(path.parent, m["Fbx"]) for m in records}
@@ -559,6 +583,7 @@ def import_steps(filepath, assemble=True, materials=True):
                         if old != part:
                             old.objects.unlink(obj)
                     obj["unbound_mesh_id"] = mesh["Id"]
+                    obj["unbound_car_scope"] = scope
                 imported_objects.extend(added)
                 for variant in mesh.get("Variants", []):
                     key = (variant["DatabaseGuid"], variant["Hash"])
@@ -607,7 +632,7 @@ def import_steps(filepath, assemble=True, materials=True):
     if assemble and path.with_name("assembly.json").is_file() and not failures:
         try:
             yield "Assembling the vehicle", 75.0, 0, 1
-            root, _ = assembly_module().assemble_existing(path)
+            root, _ = assembly_module().assemble_existing(path, imported_objects)
         except Exception as exc:
             failures.append("Assembly: " + str(exc))
             report.add("Assembly", "Not assembled: " + str(exc))
@@ -623,8 +648,9 @@ def import_steps(filepath, assemble=True, materials=True):
             except Exception as exc:
                 report.add("Stance", "Not built: %s" % exc)
             if materials and path.with_name("materials.json").is_file():
-                # Per-wheel inputs (front/rear selectors) exist only on assembled wheel parts.
-                surface_report = yield from _scaled(surfaces_module().surface_steps(None, path),
+                # Per-wheel inputs (front/rear selectors) exist only on assembled wheel parts. This car's parts only:
+                # other cars and part libraries in the scene are left as they are.
+                surface_report = yield from _scaled(surfaces_module().surface_steps(list(root.all_objects), path),
                                                     "Building per-wheel materials", 80.0, 100.0)
                 report.materials(surface_report)
                 # The plate the game shows (Lakeshore, no frame, "NFS" on every car checked), not the mesh's placeholder.
@@ -638,7 +664,8 @@ def import_steps(filepath, assemble=True, materials=True):
                 else:
                     report.add("License plate", "The car's placeholder: no shared parts folder set at import")
             report.assembly(root)
-    report.write(root if "root" in locals() else None)
+    if write_report:
+        report.write(root)
     materials_module().FBX_TREES.clear()
     yield "Finishing", 100.0, 1, 1
     return count, failures
@@ -691,7 +718,7 @@ def car_notes(context, root):
     """[(key, icon, text)] of what the add-on has to tell about a car (shown together at the end of its section). The key
     changes with the content, so a hidden note comes back when its numbers change."""
     notes = []
-    shown, built = visible_surfaces(context, root)
+    shown, built = visible_surfaces(root)
     if built < shown:
         notes.append(("surfaces:%d" % (shown - built), "ERROR", "%d of %d visible surfaces not built (the An's Garage "
                       "report in the Text Editor says why)" % (shown - built, shown)))
@@ -888,8 +915,7 @@ def register():
                     if area.type in {"VIEW_3D", "STATUSBAR"}:
                         area.tag_redraw()
                 return {"PASS_THROUGH"}
-            context.window_manager.event_timer_remove(self._timer)
-            RUN.clear()
+            end_run(context, self._timer)
             for area in context.screen.areas:
                 if area.type in {"VIEW_3D", "STATUSBAR"}:
                     area.tag_redraw()
@@ -904,6 +930,9 @@ def register():
                 return {"CANCELLED"}
             self.report({"ERROR"}, str(value))
             return {"CANCELLED"}
+
+        def cancel(self, context):
+            end_run(context, self._timer)
 
     class AnsGaragePreferences(bpy.types.AddonPreferences):
         bl_idname = __name__
@@ -1045,8 +1074,11 @@ def register():
         bl_property = "plate"
         root: StringProperty(options={"SKIP_SAVE"})
         plate: bpy.props.EnumProperty(items=plate_items, name="Plate")
+        pick: BoolProperty(default=True, options={"SKIP_SAVE"})
 
         def invoke(self, context, event):
+            if not self.pick:
+                return self.execute(context)
             context.window_manager.invoke_search_popup(self)
             return {"RUNNING_MODAL"}
 
@@ -1432,25 +1464,32 @@ def register():
                 return {"RUNNING_MODAL"}  # no undo/redo while surfaces are being rebuilt
             if event.type != "TIMER":
                 return {"PASS_THROUGH"}
-            result = None
+            result = error = None
             deadline = time.perf_counter() + 0.15
             try:
                 while time.perf_counter() < deadline:
                     RUN["stage"], RUN["pct"], RUN["done"], RUN["total"] = next(RUN["steps"])
             except StopIteration as stop:
                 result = stop.value
+            except Exception as exc:  # e.g. a part deleted while its surfaces were being rebuilt
+                error = exc
             for area in context.screen.areas:
                 if area.type in {"VIEW_3D", "STATUSBAR"}:
                     area.tag_redraw()
-            if result is None:
+            if result is None and error is None:
                 return {"PASS_THROUGH"}
-            context.window_manager.event_timer_remove(self._timer)
             elapsed = time.time() - RUN["start"]
-            RUN.clear()
+            end_run(context, self._timer)
+            if error is not None:
+                self.report({"ERROR"}, "Rebuild stopped: %s" % error)
+                return {"CANCELLED"}
             count, built, failed = result
             self.report({"WARNING" if failed else "INFO"}, "%d of %d visible surfaces rebuilt in %d:%02d%s" % (
                 len(built), count, *divmod(int(elapsed), 60), "" if not failed else "; %d not built" % len(failed)))
             return {"FINISHED"}
+
+        def cancel(self, context):
+            end_run(context, self._timer)
 
     class OBJECT_OT_ans_garage_catch_up(bpy.types.Operator):
         bl_idname = "object.ans_garage_catch_up"
@@ -1628,7 +1667,7 @@ def register():
             if moving:
                 self.draw_moving(context, root, moving)
 
-            shown, built = visible_surfaces(context, root)
+            shown, built = visible_surfaces(root)
             header, materials = section(car, root, "materials")
             header.label(text=("Materials: all %d built" % shown) if built == shown else "Materials: %d of %d built" % (built, shown))
             if materials:
@@ -1755,7 +1794,7 @@ def register():
                 row.operator("object.ans_garage_plate", text=plate_label(index, current, root), icon="VIEWZOOM").root = root.name
                 if current != "Stock":
                     op = row.operator("object.ans_garage_plate", text="", icon="LOOP_BACK")
-                    op.root, op.plate = root.name, "Stock"
+                    op.root, op.plate, op.pick = root.name, "Stock", False
                 frames = {f["Key"]: f["Label"] for f in index.get("Frames", [])}
                 if frames:
                     frame = root.get("ans_garage_plate_frame", "Stock")

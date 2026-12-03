@@ -359,7 +359,9 @@ def profile_slot(obj, index, slot, material, state, export_path, documents, basi
     # A library part placed on a car (rims) takes the car's runtime values, wheel facing, controls and shared shader
     # default textures (library exports have none of their own).
     car = Path(obj["unbound_car_assembly"]) if obj.get("unbound_car_assembly") else root / "assembly.json"
-    scope = car.parent.name
+    # The key of the car's runtime controls: the export the part was imported from (kept if the folder has moved since),
+    # or for a library part, the car it is placed on.
+    scope = P.car_key(car.parent) if obj.get("unbound_car_assembly") else obj.get("unbound_car_scope") or P.car_key(root)
     # One resolver per export, car and extra texture folder (plate and tire libraries are per object).
     ikey = ("images", str(root), str(car), obj.get("unbound_override_textures", ""))
     if ikey not in caches:

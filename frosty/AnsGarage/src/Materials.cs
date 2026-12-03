@@ -259,7 +259,6 @@ namespace AnsGarage
             } catch(Exception ex) {record["Status"]="unsupported_or_failed";record["Error"]=ex.Message;Issue(nodeId,ex);}
             return rid.ToString("x16");
         }
-        public string Summary() {return textureRecords.Count(t=>(string)t["Status"]=="exported")+" DDS textures; "+issues.Count+" issues.";}
         // Shader-default textures (shared vehicle textures read by the compiled shader profiles).
         public string ExportTextureAsset(EbxAssetEntry entry)
         {

@@ -136,10 +136,6 @@ def apply_frame(root, key, folder):
     return _rebuild(slots)
 
 
-def plate_on(root):
-    return root.get("ans_garage_plate", STOCK)
-
-
 def apply_game_stock(root, folder, frame=STOCK):
     """At import: the plate, frame (`frame`: STOCK or a library key, the add-on preference) and text the game shows.
     Returns a line for the import report."""

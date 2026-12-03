@@ -62,6 +62,7 @@ namespace AnsGarage
             foreach (var group in withPlates ? groups : new Tuple<string, string[]>[0])
                 foreach (string row in group.Item2)
                 {
+                    SharedParts.ThrowIfCancelled();
                     var cells = row.Split('|');
                     string key = cells[0], label = cells[1],
                         asset = cells.Length > 2 ? Folder.Substring(0, Folder.LastIndexOf('/') + 1) + cells[2] : Folder + key + "_d";
@@ -76,6 +77,7 @@ namespace AnsGarage
             var textures = CollectionTextures();
             foreach (string row in withFrames ? Frames : new string[0])
             {
+                SharedParts.ThrowIfCancelled();
                 var cells = row.Split('|');
                 task.Update("Exporting frame " + cells[1]);
                 string diffuse, normal;

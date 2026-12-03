@@ -1105,9 +1105,16 @@ def live_fields(entry, runtime):
             if runtime.get(e["Key"].casefold(), {}).get("Field") in LIVE_FIELDS}
 
 
+def car_key(folder):
+    """Key of a car's runtime controls: its export folder (full path; two exports with the same folder name are two
+    cars)."""
+    import os
+    return os.path.normcase(os.path.abspath(str(folder)))
+
+
 def runtime_group(scope, name=None, field=None):
     """The car's control group for a live runtime parameter, by parameter name or customization field (scope: the
-    car's export folder name), or None."""
+    car's key, car_key), or None."""
     import bpy
     return next((g for g in bpy.data.node_groups if g.get("unbound_live_scope") == scope
                  and (name is None or g.get("unbound_live_parameter") == name)
@@ -1125,7 +1132,7 @@ def live_group(name, value, scope, field=""):
     g = runtime_group(scope, name)
     if g:
         return g
-    g = bpy.data.node_groups.new("Unbound | Runtime %s | %s" % (name, scope), "ShaderNodeTree")
+    g = bpy.data.node_groups.new("Unbound | Runtime %s | %s" % (name, Path(scope).name), "ShaderNodeTree")
     g["unbound_live_parameter"], g["unbound_live_scope"], g["unbound_live_field"] = name, scope, field
     g["unbound_stock_value"] = [float(v) for v in value]
     g["unbound_note"] = "Runtime vehicle input. Initial value from the vehicle data; set it in the An's Garage sidebar."
@@ -1212,8 +1219,8 @@ def set_finish(scope, finish=None, gloss=None, shift=None, preset=None):
 
 
 def condition_group(name):
-    """Shared control for one vehicle condition parameter; its Amount node is driven by the scene's slider (a driver, so
-    keyframed sliders play back and render, with or without the add-on)."""
+    """Shared control for one vehicle condition parameter; its Amount node is driven by the slider of the scene shown or
+    rendered (a driver, so keyframed sliders play back and render, with or without the add-on, in every scene)."""
     import bpy
     label, prop, color = CONDITIONS[name]
     gname = "Unbound | Runtime " + name
@@ -1237,7 +1244,9 @@ def condition_group(name):
     driver = amount.outputs[0].driver_add("default_value").driver
     driver.type = "AVERAGE"
     var = driver.variables.new()
-    var.targets[0].id_type, var.targets[0].id, var.targets[0].data_path = "SCENE", scene, '["%s"]' % prop
+    # The active scene, not the one this group was made in: a car imported into another scene has its own sliders.
+    var.type = "CONTEXT_PROP"
+    var.targets[0].context_property, var.targets[0].data_path = "ACTIVE_SCENE", '["%s"]' % prop
     if color is None:
         phase = g.nodes.new("ShaderNodeMath")
         phase.operation, phase.label = "MULTIPLY_ADD", "rising edge of the wet ramp"
@@ -1345,11 +1354,8 @@ STOCK_PERMUTATION_TEXTURES = {"licenseplate/licenseplatefont": ("printed license
 
 
 def full_forward_program(entry):
-    """True for a forward (glass) entry whose programs are all the full variant (state bit 9 clear); profiles compiled
-    before 1.1.0 don't record the bit (None)."""
-    if entry.get("Kind") != "forward_transmittance" or "StateBit9" not in entry:
-        return None
-    return entry["StateBit9"] == [False]
+    """True for a forward (glass) entry whose programs are all the full variant (state bit 9 clear)."""
+    return entry.get("Kind") == "forward_transmittance" and entry.get("StateBit9") == [False]
 
 
 def stock_permutation(entry):

@@ -30,6 +30,15 @@ namespace AnsGarage
         private static readonly bool[] Ticked = { true, true, true, true, true };
         private static string lastFolder;
         private static int busy;
+        // The progress window's Cancel: the library being exported stops after the part it is writing and keeps its
+        // previous index; the ones after it aren't started.
+        private static volatile bool cancelled;
+        private static volatile Batch running;
+
+        public static void ThrowIfCancelled() { if (cancelled) throw new OperationCanceledException(); }
+
+        // A library's batch, so Cancel reaches it.
+        public static void Running(Batch batch) { running = batch; if (cancelled) batch.Cancel = true; }
 
         public static void Run()
         {
@@ -40,17 +49,20 @@ namespace AnsGarage
                 string root = lastFolder;
                 bool shader = Ticked[0], tires = Ticked[1], rims = Ticked[2], plates = Ticked[3], frames = Ticked[4];
                 var lines = new List<string>();
+                cancelled = false; running = null;
                 FrostyTaskWindow.Show("An's Garage: export shared parts", "Reading game data", task => {
                     Action<string, Func<string>> step = (label, export) => {
-                        try { lines.Add(label + ": " + export()); }
+                        try { ThrowIfCancelled(); lines.Add(label + ": " + export()); }
+                        catch (OperationCanceledException) { lines.Add(label + ": cancelled"); }
                         catch (Exception ex) { lines.Add(label + ": failed: " + ex.Message); }
                     };
                     if (shader)
                         step("Shader textures", () => {
                             string dir = Path.Combine(root, "AnsGarage_ShaderTextures");
                             Batch.ExportShaderDefaults(dir);
-                            var index = JObject.Parse(File.ReadAllText(Path.Combine(dir, "textures.json")));
-                            return ((JArray)index["Textures"]).Count + " textures";
+                            var all = (JArray)JObject.Parse(File.ReadAllText(Path.Combine(dir, "textures.json")))["Textures"];
+                            int failed = all.Count(t => (string)t["Status"] != "exported");
+                            return (all.Count - failed) + " textures" + (failed > 0 ? " (" + failed + " couldn't be exported)" : "");
                         });
                     if (tires)
                         step("Tires", () => ((JArray)TireLibrary.Export(Path.Combine(root, "AnsGarage_TireLibrary"), task)["Tires"]).Count + " tires");
@@ -62,7 +74,8 @@ namespace AnsGarage
                             var index = PlateLibrary.Export(Path.Combine(root, "AnsGarage_PlateLibrary"), task, plates, frames);
                             return ((JArray)index["Plates"]).Count + " plates, " + ((JArray)index["Frames"]).Count + " frames";
                         });
-                }, true, task => { });
+                }, true, task => { cancelled = true; var b = running; if (b != null) b.Cancel = true; });
+                running = null;
                 MessageBox.Show("Exported to " + root + "\n\n" + string.Join("\n", lines), "An's Garage");
             }
             catch (Exception ex) { MessageBox.Show(ex.Message, "An's Garage"); }
@@ -133,9 +146,12 @@ namespace AnsGarage
             // 1. Meshes and their materials, one export folder per brand (the normal batch path, without car assembly).
             foreach (string brand in Brands)
             {
+                SharedParts.ThrowIfCancelled();
                 task.Update("Exporting " + brand + " tires");
                 var batch = new Batch(Root + brand, "", Path.Combine(output, brand)) { Library = true };
+                SharedParts.Running(batch);
                 batch.Run(task); batch.Save();
+                SharedParts.ThrowIfCancelled();
                 if (batch.Manifest.Errors.Count > 0) throw new InvalidDataException(brand + ": " + batch.Manifest.Errors[0]);
             }
             // 2. Blueprint GUID (what tire items reference) -> mesh asset.

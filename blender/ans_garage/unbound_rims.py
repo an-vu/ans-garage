@@ -109,10 +109,11 @@ def apply_rim(root, name, folder, axle=None):
     from mathutils import Matrix
     axles = AXLES if axle in (None, "Both") else (axle,)
     assembly = Path(root["unbound_assembly_path"])
-    if name != STOCK and not assembly.is_file():
+    # Also for Stock: which wheels are front or rear, and the factory rim sizes the brakes follow, are in it.
+    if not assembly.is_file():
         raise FileNotFoundError("This car's export folder has moved: %s is missing. Put the export back where it was "
                                 "imported from to change its rims." % assembly)
-    data = json.loads(assembly.read_text(encoding="utf-8-sig")) if assembly.is_file() else {"Wheels": [], "Items": []}
+    data = json.loads(assembly.read_text(encoding="utf-8-sig"))
     targets = {w["Name"] for w in data["Wheels"] if ("Front" if w["Facing"]["Front"] else "Rear") in axles}
     for c in list(root.children_recursive):
         if c.get("ans_garage_library_rim") and wheel_of(c) in targets:
@@ -135,9 +136,6 @@ def apply_rim(root, name, folder, axle=None):
         for a in axles:
             size_axle_brakes(root, data, a, wheels.brake_scale(stock.get(a)))
         return []
-    if not assembly.is_file():
-        raise FileNotFoundError("This car's export folder has moved: %s is missing. Put the export back where it was "
-                                "imported from to change its rims." % assembly)
     index = load_index(folder)
     choices = [r for r in index["Rims"] if r["Name"] == name]
     if not choices:

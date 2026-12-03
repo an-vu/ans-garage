@@ -43,7 +43,7 @@ The first source permutation is an explicit preview policy. Source template SubI
   - **Repeated placement:** a `TransformOffset` sequence that starts at its parent's place in the car repeats that placement (the Evija's spoiler top keys (0, 0.733, -2.009), the spoiler's own position). It is taken out of the track's translation, so the part stays on its parent.
 - **Pop-up headlights** (Diablo SV; the '67 Camaro, '67 Cougar and '69 Charger through a fixed blend):
   - two sequences are played by light events (no `ExternalTime`) and feed a `TransformHubEntityData`, which passes on whichever played last;
-  - the sequence that starts at rest opens the lights and becomes the slider; the other is its reverse;
+  - the sequence that the light switch's `CompareBoolEntityData` OnTrue starts opens the lights and becomes the slider (it also plays PopUpHeadlights_Up); the OnFalse one is its reverse. Both of the BMW M1's undo a 2.5° hinge tilt, so neither starts at rest;
   - the tracks reach the `LightsCustomizationComponentData` `TransformOffset` through the same blend and combiner as the wings.
 - **Geometry:**
   - body parts follow bone `PART_<i>`, where `i` is the part's index in `RaceVehiclePhysicsComponentData.Parts`;
@@ -57,4 +57,4 @@ The first source permutation is an explicit preview policy. Source template SubI
 - Tire fitting reproduces the tire vertex shader's formula per vertex (Wheel fit modifier, see `development-notes.md`). Its inputs come from TireConfig (diameter, section width), the factory rim item (diameter, width) and the TireMeshInfo reference dimensions, and match a frame capture of the game (Lotus Evija rear). The sidewall size follows the tire item's `SmallToMedRatio` / `MedToLargeRatio`.
 - Factory rims keep their source dimensions; library rims are resized with the same formula. Brake discs and calipers are sized like the game's brake shader (rim diameter × `BrakeDiscRatio` / 0.4). Caliper offsets (`BrakeDiscXOffset`), loaded suspension and animation simulation are not reconstructed.
 
-Production algorithms contain no vehicle-specific offsets or asset IDs. The test suite (`tests/run_all.py`) assembles ten cars and checks placement (every part option, shown one by one), part switching, presets and moving parts on each.
+Production algorithms contain no vehicle-specific offsets or asset IDs. The test suite (`tests/run_all.py`) assembles eleven cars and checks placement (every part option, shown one by one), part switching, presets and moving parts on each.

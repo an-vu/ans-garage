@@ -100,9 +100,12 @@ namespace AnsGarage
             index["Folders"] = new JArray(used);
             foreach (string folder in used)
             {
+                SharedParts.ThrowIfCancelled();
                 task.Update("Exporting " + Brands[folder] + " rims");
                 var batch = new Batch(Root + folder, "", Path.Combine(output, folder)) { Library = true };
+                SharedParts.Running(batch);
                 batch.Run(task); batch.Save();
+                SharedParts.ThrowIfCancelled();
                 if (batch.Manifest.Errors.Count > 0) throw new InvalidDataException(folder + ": " + batch.Manifest.Errors[0]);
             }
             index["Blueprints"] = blueprints;
