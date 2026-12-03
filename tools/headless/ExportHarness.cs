@@ -13,8 +13,15 @@ using Newtonsoft.Json.Linq;
 using AnsGarage;
 
 // Runs An's Garage for Frosty without the Frosty window (read-only game access; never prints keys).
-// Modes and arguments: see tools/headless/export.ps1.
+// Modes and arguments: see tools/headless/export.ps1. The game comes from ANS_GARAGE_GAME (unbound or heat).
 class Harness {
+// Frosty's profile, its class library and its key file, per game.
+static string[] Game() {
+ string game=(Environment.GetEnvironmentVariable("ANS_GARAGE_GAME")??"unbound").ToLowerInvariant();
+ if(game=="unbound") return new[]{"NeedForSpeedUnbound","NFSUnboundSDK.dll","nfsunbound.key"};
+ if(game=="heat") return new[]{"NeedForSpeedHeat","NFSHEATSDK.dll","NFSHEAT.key"};
+ throw new Exception("Unknown game "+game+" (unbound, heat)");
+}
 // Shallow, readable dump of an EBX object: primitives, enum names, external references as asset names,
 // internal references followed (depth-limited).
 static JToken Dump(object o, FrostySdk.IO.EbxAsset asset, int depth) {
@@ -83,7 +90,7 @@ static int Main(string[] args) {
 editor=Path.GetFullPath(args[0]);plugin=Path.GetFullPath(args[1]);
 AppDomain.CurrentDomain.AssemblyResolve+=(s,e)=>{
  var name=new AssemblyName(e.Name).Name;
- if(name=="EbxClasses")return Assembly.LoadFrom(Path.Combine(editor,"Profiles","NFSUnboundSDK.dll"));
+ if(name=="EbxClasses")return Assembly.LoadFrom(Path.Combine(editor,"Profiles",Game()[1]));
  foreach(var dir in new[]{plugin,editor,Path.Combine(editor,"Plugins"),Path.Combine(editor,"ThirdParty")}) {
  var p=Path.Combine(dir,name+".dll");if(File.Exists(p))return Assembly.LoadFrom(p);
  }return null;};
@@ -92,8 +99,8 @@ try { Run(args);return 0;}catch(Exception ex){Console.WriteLine(ex);return 1;}
 [MethodImpl(MethodImplOptions.NoInlining)]
 static void Run(string[] a) {
  Directory.SetCurrentDirectory(Path.GetFullPath(a[2]));
- ProfilesLibrary.Initialize();if(!ProfilesLibrary.SelectProfile("NeedForSpeedUnbound"))throw new Exception("Profile missing");
- byte[] keys=File.ReadAllBytes(Path.Combine(editor,"nfsunbound.key"));
+ ProfilesLibrary.Initialize();if(!ProfilesLibrary.SelectProfile(Game()[0]))throw new Exception("Profile missing: "+Game()[0]);
+ byte[] keys=File.ReadAllBytes(Path.Combine(editor,Game()[2]));
  var key=new byte[16];Array.Copy(keys,key,16);KeyManager.Instance.AddKey("Key1",key);
  if(keys.Length>=32) {var k=new byte[16];Array.Copy(keys,16,k,0,16);KeyManager.Instance.AddKey("Key2",k);}
  if(keys.Length>=0x4020){var k=new byte[0x4000];Array.Copy(keys,32,k,0,k.Length);KeyManager.Instance.AddKey("Key3",k);}
@@ -105,7 +112,7 @@ static void Run(string[] a) {
  Console.WriteLine("Loaded "+am.GetEbxCount()+" EBX assets");
 
  // A copy of the editor config (localization language); the user's real config is never written.
- Config.Load(Environment.GetEnvironmentVariable("UNBOUND_FROSTY_CONFIG_COPY"));
+ Config.Load(Environment.GetEnvironmentVariable("ANS_GARAGE_FROSTY_CONFIG_COPY"));
  App.Logger=new Logger();
  if(System.Windows.Application.Current==null)new System.Windows.Application();
  Assembly.LoadFrom(Path.Combine(editor,"Plugins","FsLocalizationPlugin.dll"));
@@ -175,6 +182,41 @@ static void Run(string[] a) {
   // Rim library (real aftermarket brands): a[5] = output folder.
   var index=RimLibrary.Export(Path.GetFullPath(a[5]),NoWindow());
   Console.WriteLine("RIMS "+((JArray)index["Rims"]).Count+" items in "+((JArray)index["Folders"]).Count+" brand folders");
+  return;
+ }
+ if(mode=="shaderdb") {
+  // Shader pipeline input: a[5] = output folder. The vehicle shader databases (raw resources) and the names of every
+  // compiled bytecode resource. Game data: private folders only.
+  Directory.CreateDirectory(a[5]);
+  File.WriteAllLines(Path.Combine(a[5],"bytecode-names.txt"),App.AssetManager.EnumerateRes().Where(r=>(r.Type??"")=="CompiledBytecode").Select(r=>r.Name+"|"+r.OriginalSize).OrderBy(n=>n,StringComparer.Ordinal));
+  foreach(var r in App.AssetManager.EnumerateRes().Where(r=>(r.Type??"").IndexOf("ShaderDatabase",StringComparison.OrdinalIgnoreCase)>=0).OrderBy(r=>r.Name,StringComparer.Ordinal)) {
+   bool vehicle=r.Name.IndexOf("vehicle",StringComparison.OrdinalIgnoreCase)>=0;
+   Console.WriteLine("SHADERDB "+r.Name+" | "+r.OriginalSize+" bytes"+(vehicle?" | written":""));
+   if(!vehicle) continue;
+   using(var s=App.AssetManager.GetRes(r)) using(var o=File.Create(Path.Combine(a[5],r.Name.Replace('/','_')+".bin"))) s.CopyTo(o);
+  }
+  return;
+ }
+ if(mode=="bytecode") {
+  // Shader pipeline input: a[5] = file listing bytecode GUIDs (one per line or |-separated), a[6] = output folder.
+  // Writes shaders/bytecode/<guid> as <guid>.bin and index.json. Game data: private folders only.
+  Directory.CreateDirectory(a[6]);
+  var index=new JArray();
+  int missing=0;
+  foreach(string guid in File.ReadAllText(a[5]).Split(new[]{'|','\n','\r'},StringSplitOptions.RemoveEmptyEntries)) {
+   var r=App.AssetManager.GetResEntry("shaders/bytecode/"+guid);
+   if(r==null) { missing++; continue; }
+   using(var s=App.AssetManager.GetRes(r)) using(var o=File.Create(Path.Combine(a[6],guid+".bin"))) s.CopyTo(o);
+   index.Add(new JObject{{"Name","shaders/bytecode/"+guid},{"File",guid+".bin"}});
+  }
+  File.WriteAllText(Path.Combine(a[6],"index.json"),index.ToString());
+  Console.WriteLine("BYTECODE written "+index.Count+" missing "+missing);
+  return;
+ }
+ if(mode=="ebx-names") {
+  // Every EBX asset as name|type: a[5] = output file (shader names for the compiler's reports).
+  File.WriteAllLines(a[5],App.AssetManager.EnumerateEbx().Select(e=>e.Name+"|"+e.Type).OrderBy(n=>n,StringComparer.Ordinal));
+  Console.WriteLine("EBX "+App.AssetManager.GetEbxCount());
   return;
  }
  if(mode=="liveries") {

@@ -1,9 +1,9 @@
 """Build the install packages into <release_dir>/<add-on version>/ (outside the repository).
 
-usage: python tools/package_release.py [--profiles <profiles-agnostic.json>]
+usage: python tools/package_release.py [--profiles <unbound|heat> <profiles-agnostic.json>]...
   AnsGarage-Blender-<version>.zip    Blender add-on (Install from Disk)
   AnsGarage-Frosty-<version>.zip     Frosty plugin (bin\\ must be built first with build.ps1)
---profiles re-packs blender/ans_garage/shader_profiles.json.gz from a new compile_all.py output first.
+--profiles re-packs blender/ans_garage/<game>_shader_profiles.json.gz from a new compile_all.py output first.
 """
 import gzip
 import hashlib
@@ -18,10 +18,13 @@ from settings import path as setting  # noqa: E402
 
 addon = REPO / "blender" / "ans_garage"
 frosty = REPO / "frosty" / "AnsGarage"
-if "--profiles" in sys.argv:
-    src = Path(sys.argv[sys.argv.index("--profiles") + 1])
-    # No time in the gzip header: the same profiles give the same file (no change to commit when nothing changed).
-    (addon / "shader_profiles.json.gz").write_bytes(gzip.compress(src.read_bytes(), 9, mtime=0))
+for i, arg in enumerate(sys.argv):
+    if arg == "--profiles":
+        game, src = sys.argv[i + 1], Path(sys.argv[i + 2])
+        if game not in ("unbound", "heat"):
+            raise SystemExit("--profiles <unbound|heat> <profiles-agnostic.json>")
+        # No time in the gzip header: the same profiles give the same file (no change to commit when nothing changed).
+        (addon / (game + "_shader_profiles.json.gz")).write_bytes(gzip.compress(src.read_bytes(), 9, mtime=0))
 version = ".".join(map(str, eval(re.search(r'"version": (\([^)]*\))', (addon / "__init__.py").read_text()).group(1))))
 plugin_version = re.search(r'const string Version = "(\d+\.\d+\.\d+)"', (frosty / "src" / "Core.cs").read_text()).group(1)
 out = setting("release_dir") / version
@@ -35,7 +38,7 @@ dll = frosty / "bin" / "AnsGarage.dll"
 if not dll.is_file():
     raise SystemExit("Build the Frosty plugin first: frosty/AnsGarage/build.ps1")
 with zipfile.ZipFile(out / ("AnsGarage-Frosty-%s.zip" % plugin_version), "w", zipfile.ZIP_DEFLATED) as z:
-    for f in (dll, frosty / "UnboundShaderDefaults.json", frosty / "README.md", frosty / "CHANGELOG.md"):
+    for f in [dll] + sorted(frosty.glob("*ShaderDefaults.json")) + [frosty / "README.md", frosty / "CHANGELOG.md"]:
         z.write(f, f.name)
 for f in sorted(out.glob("*.zip")):
     print(f.name, f.stat().st_size, hashlib.sha256(f.read_bytes()).hexdigest()[:16])

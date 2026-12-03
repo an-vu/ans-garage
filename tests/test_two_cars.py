@@ -81,7 +81,7 @@ def doubled(root, meshids):
 addon.import_manifest(str(first / "manifest.json"))
 a = car(first)
 check("First car: its report counts its own material slots", report_slots(a) == own_slots(a), [report_slots(a), own_slots(a)])
-rim_folder = addon.library_folder(bpy.context, "rim")
+rim_folder = addon.library_folder(bpy.context, "rim", "unbound")
 rim = rims.rim_names(rims.load_index(rim_folder))[0]
 notes = rims.apply_rim(a, rim, rim_folder)
 library = bpy.data.collections.get(rims.LIBRARY)
@@ -131,7 +131,7 @@ else:
     check("First car has moving parts", False)
 
 # The plate's back-to-Stock button resets without opening the search.
-plate_folder = addon.plate_library(bpy.context)
+plate_folder = addon.library_folder(bpy.context, "plate", "unbound")
 key = addon.plate_index(plate_folder)["Plates"][0]["Key"]
 addon.plates_module().apply_plate(a, key, plate_folder)
 status = bpy.ops.object.ans_garage_plate("INVOKE_DEFAULT", root=a.name, plate="Stock", pick=False)

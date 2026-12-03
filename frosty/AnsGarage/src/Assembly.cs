@@ -22,7 +22,7 @@ namespace AnsGarage
         public override string MenuItemName { get { return "Add assembly to an existing export..."; } }
         public override RelayCommand MenuItemClicked { get { return new RelayCommand(o => {
             try {
-                if(!FrostySdk.ProfilesLibrary.IsLoaded(FrostySdk.ProfileVersion.NeedForSpeedUnbound)) throw new InvalidOperationException("Load NFS Unbound first.");
+                Core.RequireGame();
                 using(var dialog=new System.Windows.Forms.OpenFileDialog {Filter="Batch manifest|manifest.json",Title="Select existing export manifest"}) {
                     if(dialog.ShowDialog()!=System.Windows.Forms.DialogResult.OK)return;
                     string folder=Path.GetDirectoryName(dialog.FileName);
@@ -80,7 +80,7 @@ namespace AnsGarage
         public AssemblyRun(Manifest source,string directory)
         {
             manifest=source;output=directory;entries=App.AssetManager.EnumerateEbx().ToList();
-            Document=new JObject {{"Schema",1},{"PluginVersion",Core.Version},{"Scope",source.Scope},{"CreatedUtc",DateTime.UtcNow.ToString("o")},
+            Document=new JObject {{"Schema",1},{"PluginVersion",Core.Version},{"Game",Core.Game},{"Scope",source.Scope},{"CreatedUtc",DateTime.UtcNow.ToString("o")},
                 {"Nodes",nodes},{"Components",components},{"Items",items},{"Wheels",wheels},{"MeshUses",meshUses},{"Issues",issues},
                 {"CoordinateSystem","Frostbite authored XYZ, Y up. Matrices are right/up/forward/translation vectors; meters."},
                 {"Policy","Source graph, rest placement and explicit item references. Runtime suspension simulation, shader deformation and arbitrary compatibility rules are not evaluated."}};
@@ -128,6 +128,19 @@ namespace AnsGarage
             return e==null?null:e.Name;
         }
         private static IEnumerable<object> List(object obj,string field) {var list=Batch.Get(obj,field) as IEnumerable;return list==null?Enumerable.Empty<object>():list.Cast<object>();}
+        // Mesh blueprints under a folder by the GUID of their root object (read once per folder).
+        private readonly Dictionary<string,Dictionary<Guid,EbxAssetEntry>> blueprintIndex=new Dictionary<string,Dictionary<Guid,EbxAssetEntry>>(StringComparer.OrdinalIgnoreCase);
+        private Dictionary<Guid,EbxAssetEntry> BlueprintsIn(string folder)
+        {
+            Dictionary<Guid,EbxAssetEntry> index;
+            if(blueprintIndex.TryGetValue(folder,out index))return index;
+            index=new Dictionary<Guid,EbxAssetEntry>();
+            foreach(var b in entries.Where(b=>(b.Type=="CustomizableMeshBlueprint"||b.Type=="ObjectBlueprint")&&Core.InScope(b.Name,folder))) {
+                try {index[ObjectGuid(Load(b.Guid).RootObject)]=b;} catch {}
+            }
+            blueprintIndex[folder]=index;
+            return index;
+        }
         private static Guid ObjectGuid(object obj) {return ((AssetClassGuid)obj.GetType().GetMethod("GetInstanceGuid",Type.EmptyTypes).Invoke(obj,null)).ExportedGuid;}
         public static double[] Matrix(object t)
         {
@@ -312,7 +325,12 @@ namespace AnsGarage
                         cmiOwners[bp].Add(new JObject {{"Component",Capture(vehicle.Guid,component)},{"CMI",cmiId},{"Facing",facing}});
                         if(blueprints.ContainsKey(bp))continue;
                         // Follow the matching bundle's real pointer and verify the blueprint object GUID.
-                        var bundles=entries.Where(b=>b.Type=="BlueprintBundle"&&b.Name.StartsWith(e.Name+"_",StringComparison.OrdinalIgnoreCase)).ToArray();
+                        // Unbound names the bundle after the info ("<info>_..."); Heat after the blueprint ("<name>_Bundle"
+                        // for the info "<name>_CMI", in a subfolder for shared parts).
+                        string leaf=e.Name.Substring(e.Name.LastIndexOf('/')+1);
+                        string stem=leaf.EndsWith("_CMI",StringComparison.OrdinalIgnoreCase)?leaf.Substring(0,leaf.Length-4):leaf;
+                        var bundles=entries.Where(b=>b.Type=="BlueprintBundle"&&(b.Name.StartsWith(e.Name+"_",StringComparison.OrdinalIgnoreCase)||
+                            b.Name.EndsWith("/"+stem+"_Bundle",StringComparison.OrdinalIgnoreCase))).ToArray();
                         bool found=false;
                         foreach(var bundle in bundles) {
                             object bundleRoot=Load(bundle.Guid).RootObject;object ptr=Batch.Get(bundleRoot,"Blueprint");
@@ -323,6 +341,20 @@ namespace AnsGarage
                             Capture(bundle.Guid,bundleRoot);
                             foreach(var db in entries.Where(db=>db.Type=="MeshVariationDatabase"&&Core.InScope(db.Name,bundle.Name)))variantDbs.Add(db.Guid);
                             found=true;break;
+                        }
+                        if(!found) {
+                            // Heat's shared tires name the info differently from the blueprint: find the blueprint in the
+                            // info's folder by its own GUID.
+                            EbxAssetEntry direct;
+                            if(BlueprintsIn(e.Name.Substring(0,e.Name.LastIndexOf('/'))).TryGetValue(bp,out direct)) {
+                                blueprints[bp]=Tuple.Create(direct,Load(direct.Guid).RootObject);
+                                var bundle=App.AssetManager.GetEbxEntry(direct.Name+"_Bundle");
+                                if(bundle!=null) {
+                                    Capture(bundle.Guid,Load(bundle.Guid).RootObject);
+                                    foreach(var db in entries.Where(db=>db.Type=="MeshVariationDatabase"&&Core.InScope(db.Name,bundle.Name)))variantDbs.Add(db.Guid);
+                                }
+                                found=true;
+                            }
                         }
                         if(!found)Issue(e.Name,"No bundle points to expected blueprint "+bp);
                     } catch(Exception ex) {Issue("CMI",ex.Message);}
@@ -338,7 +370,16 @@ namespace AnsGarage
             Document["BlueprintComponents"]=JObject.FromObject(cmiOwners.ToDictionary(x=>x.Key.ToString(),x=>x.Value));
             // Main composite stays in its original export space.
             foreach(var rendering in objects.Where(o=>o.GetType().Name=="CustomizableVehicleRenderingComponentData")) {
-                var p=Batch.Get(rendering,"Mesh");var m=AddMesh(Owner(p,vehicle.Guid),Resolve(p));
+                var p=Batch.Get(rendering,"Mesh");MeshRecord m;
+                if(p!=null) m=AddMesh(Owner(p,vehicle.Guid),Resolve(p));
+                else {
+                    // NFS Heat: the rendering component names no mesh. The body is the asset "<blueprint>_mesh" (each of the
+                    // game's 187 vehicle blueprints has exactly that one).
+                    var body=App.AssetManager.GetEbxEntry(vehicle.Name+"_mesh");
+                    if(body==null)throw new InvalidDataException("Body mesh not found: "+vehicle.Name+"_mesh");
+                    m=AddMesh(body.Guid,Load(body.Guid).RootObject);
+                    Document["BodyMeshSource"]="Asset name <blueprint>_mesh: the rendering component names no mesh";
+                }
                 Document["BodyMeshId"]=m.Id;
             }
             // Retain vehicle tuning and material customization parameters as raw source data.

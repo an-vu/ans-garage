@@ -15,13 +15,12 @@ sys.setrecursionlimit(50000)
 import analyze_ps as ap
 import dag_tools as dt
 import dxil_eval as dx
+import games
+import reader
 from dxil_eval import E, is_num
 
 HERE = Path(__file__).parent
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from settings import path as setting  # noqa: E402
-
-DATA = setting("shader_data_dir")  # game-derived inputs (disassembly, parsed shader database); never committed
+DATA = games.data()  # game-derived inputs (disassembly, parsed shader database); never committed
 
 
 def srgb_to_linear(c):
@@ -105,13 +104,11 @@ def build(shader, ps, material_paths, exposed, overrides=None, bound=None, unifo
     defaults_root = DATA / "shader-defaults"
     defaults = {t["ResourceId"]: t for t in _cached("shader-defaults/textures.json")["Textures"]}
     names = _cached("default-texture-names.json")
-    text = (DATA / "asm" / (ps + ".asm")).read_text()
-    for gname, values in dx.Program(text).globals.items():
-        dt.LOOKUPS[gname.split("?")[1].split("@")[0]] = values
     consts, sol = ap.constants_for(parsed, programs, shader, ps)
     ext = {v["Name"]: v for v in consts["ExternalValues"]}
     unknown = [n for n in ext if n.casefold() in {e.casefold() for e in exposed}]
     prog, ev, consts, sol, bind = ap.run(parsed, programs, DATA / "asm", shader, ps, overrides or {}, unknown, extra_cb)
+    dt.LOOKUPS.update(reader.lookups(prog))
     params = {ext[n]["Index"] - 1 - consts.get("ValueStart", 0): n for n in unknown}
     roots = [("RT%d.%s" % (k[0], dx.XYZW[k[1]]), v) for k, v in sorted(ev.outputs.items())
              if targets is None or k[0] in targets]
@@ -177,6 +174,8 @@ def build(shader, ps, material_paths, exposed, overrides=None, bound=None, unifo
         if x.op in ("ddx", "ddy", "ddx_fine", "ddy_fine"):
             subst[x] = 0.0
     simplified = dt.simplify(roots, fixed_subst=subst)
+    if reader.d3d11():
+        simplified = dt.drop_unread(simplified, lambda x: x.op == "bitcast_float")
     check = dt.compare([(l, dt.rebuild(v, subst, {})) for l, v in full], simplified)
     if verbose:
         print("nodes full", dt.count(full), "-> simplified", dt.count(simplified))

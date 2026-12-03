@@ -9,7 +9,23 @@ namespace AnsGarage
     public static class Core
     {
         // The version of An's Garage (shared with An's Garage for Blender); the only place it is written.
-        public const string Version = "1.2.2";
+        public const string Version = "1.3.0";
+        // The game loaded in Frosty: "unbound" or "heat" (null for any other profile).
+        public static string Game
+        {
+            get
+            {
+                string profile = FrostySdk.ProfilesLibrary.ProfileName;
+                return profile == "NeedForSpeedUnbound" ? "unbound" : profile == "NeedForSpeedHeat" ? "heat" : null;
+            }
+        }
+        public static string GameTitle { get { return Game == "heat" ? "NFS Heat" : "NFS Unbound"; } }
+        // A shared part's folder inside the shared parts folder, one per game: AnsGarage_Heat_TireLibrary.
+        public static string SharedFolder(string part) { return "AnsGarage_" + (Game == "heat" ? "Heat" : "Unbound") + "_" + part; }
+        public static void RequireGame()
+        {
+            if (Game == null) throw new InvalidOperationException("Load NFS Unbound or NFS Heat first.");
+        }
         public static string Normalize(string value) { return (value ?? "").Replace('\\', '/').Trim('/'); }
         public static bool InScope(string name, string prefix)
         {

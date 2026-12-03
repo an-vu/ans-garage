@@ -208,9 +208,10 @@ namespace AnsGarage
     {
         public sealed class Vehicle { public string Name, ShortName, Folder, Blueprint, Item; }
 
-        // Disk cache (per user), invalidated when the loaded asset set changes or by an explicit refresh.
-        private static string CachePath { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AnsGarage", "vehicle-catalog.json"); } }
-        private static string CacheKey { get { return "0.5.0|" + App.AssetManager.EnumerateEbx().Count(); } }
+        // Disk cache (per user and game), invalidated when the plugin or the loaded asset set changes, or by an explicit
+        // refresh.
+        private static string CachePath { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AnsGarage", "vehicle-catalog-" + Core.Game + ".json"); } }
+        private static string CacheKey { get { return Core.Version + "|" + App.AssetManager.EnumerateEbx().Count(); } }
         private static List<Vehicle> memory;
 
         public static List<Vehicle> Cached()

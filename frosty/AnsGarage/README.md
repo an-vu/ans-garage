@@ -1,11 +1,11 @@
 # An's Garage for Frosty
 
-C# x64 plugin for Frosty Editor 1.0.7 (v1.0.7_26.10.12) and NFS Unbound. It exports one vehicle for An's Garage for Blender (`blender/ans_garage`).
+C# x64 plugin for Frosty Editor 1.0.7 (v1.0.7_26.10.12) and NFS Unbound or NFS Heat. It exports one vehicle for An's Garage for Blender (`blender/ans_garage`).
 
 ## Install
 
 1. Build it with `build.ps1` (see below), or take the plugin ZIP from a release build.
-2. Close Frosty. Copy `AnsGarage.dll` and `UnboundShaderDefaults.json` into Frosty's `Plugins` folder. Remove an older `UnboundBatchExport.dll` if present.
+2. Close Frosty. Copy `AnsGarage.dll`, `UnboundShaderDefaults.json` and `HeatShaderDefaults.json` into Frosty's `Plugins` folder. Remove an older `UnboundBatchExport.dll` if present.
 3. Keep Frosty's own `MeshSetPlugin.dll` and `TexturePlugin.dll`: the plugin reuses their exporters.
 
 ## Use
@@ -20,14 +20,15 @@ C# x64 plugin for Frosty Editor 1.0.7 (v1.0.7_26.10.12) and NFS Unbound. It expo
 
 Import `manifest.json` in Blender with **File → Import → An's Garage vehicle (.json)**.
 
-The vehicle list is read once (about 3.5 minutes) and cached in `%LOCALAPPDATA%\AnsGarage\vehicle-catalog.json`. **Refresh list** re-reads it. Click a column header (Car, Year, Folder) to sort by it, again to reverse.
+The vehicle list is read once (about 3.5 minutes) and cached in `%LOCALAPPDATA%\AnsGarage\vehicle-catalog-<game>.json`. **Refresh list** re-reads it. Click a column header (Car, Year, Folder) to sort by it, again to reverse.
 
 **Tools → An's Garage → Add assembly to an existing export...** adds or refreshes assembly data in an older export folder.
 
 **Tools → An's Garage → Export shared parts...** exports what every car can use, once, into one folder:
 - tick what to export: Shader textures (every car's materials need them), Tires (Falken, Toyo), Rims (real brands), License plates, Plate frames, or all of them;
-- each gets its own subfolder (`AnsGarage_ShaderTextures`, `AnsGarage_TireLibrary`, `AnsGarage_RimLibrary`, `AnsGarage_PlateLibrary`);
-- plates and frames share one library: exporting only one of them keeps the other.
+- each gets its own subfolder, named after the game (`AnsGarage_Unbound_ShaderTextures`, `AnsGarage_Unbound_TireLibrary`, `AnsGarage_Unbound_RimLibrary`, `AnsGarage_Unbound_PlateLibrary`; `AnsGarage_Heat_ShaderTextures`), so both games can use one folder;
+- plates and frames share one library: exporting only one of them keeps the other;
+- with NFS Heat loaded only the shader textures are offered: the Blender add-on doesn't read Heat's tires, rims and plates yet.
 
 In Blender, set that folder once (the add-on's preferences, **Shared parts folder**); it finds each library by itself.
 
@@ -45,5 +46,6 @@ The Windows .NET Framework compiler (C# 5), x64, no NuGet. The output goes to `b
 - Runtime suspension is not reproduced; wheel placement uses the authored rest transforms. Tire, rim and brake sizes are applied in Blender with the game's shader formulas.
 - Item restrictions and permutation offsets are recorded, not evaluated.
 - Kit parts without a localized name keep only their category and brand logo key.
+- NFS Heat: liveries are untested; the tire, rim and plate libraries aren't exported.
 
 Data formats: `docs/assembly-data.md`, `docs/material-data.md`.

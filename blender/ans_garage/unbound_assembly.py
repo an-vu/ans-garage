@@ -9,6 +9,7 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
+from . import games
 from . import unbound_wheels as wheels
 
 
@@ -100,12 +101,22 @@ STANDING_NOTES = (
     "wasn't found).",
     "Not reproduced: caliper offsets, loaded suspension and camber.",
     "Part options keep every source variant; the game's restrictions between parts are recorded, not applied.")
+# NFS Heat: the formulas are read in its own wheel and brake shaders; what the game feeds them was only measured in
+# NFS Unbound.
+HEAT_NOTES = (
+    "Tires and rims are fitted with the wheel formula of NFS Heat's own shaders and brakes sized with its brake shader "
+    "formula. The sizes the game feeds them (from the tire configuration and the rim's BrakeDiscRatio), which wheels "
+    "count as right-side and the tire's sidewall size are taken as measured in NFS Unbound: unchecked in NFS Heat.",) + STANDING_NOTES[1:]
+
+
+def standing_notes(game):
+    return HEAT_NOTES if game == "heat" else STANDING_NOTES
 
 
 def findings(root):
     """(issues, unused) of a car's assembly report: issues found while assembling it (standing notes left out) and the
     number of source parts no part option uses."""
-    lines = [l for l in json.loads(root.get("diagnostics_json") or "[]") if l not in STANDING_NOTES]
+    lines = [l for l in json.loads(root.get("diagnostics_json") or "[]") if l not in STANDING_NOTES + HEAT_NOTES]
     unused = sum(1 for l in lines if l.startswith("No selected blueprint/item placement"))
     moving = json.loads(root.get("ans_garage_moving_parts_json") or "{}").get("Issues", [])
     return len(lines) - unused + len(moving), unused
@@ -280,6 +291,7 @@ def assemble_existing(manifest_path, objects):
     root["vehicle_name_json"] = json.dumps(data.get("VehicleName") or {})
     root["fbx_to_blender_matrix"] = json.dumps([list(r) for r in conversion])
     root["unbound_assembly_path"] = str(assembly_path)
+    root["ans_garage_game"] = games.of(data)
     root["unbound_manifest_path"] = str(path)
     root["vehicle_asset"] = data["Vehicle"]["Asset"]
     root["placement_status"] = "Authored rest pose; runtime loaded suspension is not simulated."
@@ -404,7 +416,8 @@ def assemble_existing(manifest_path, objects):
                 rim = wheels.rim_diameter(data, tire_config, axle)
                 if info and outer and width and rim:
                     # The sidewall size the game picks for this rim; exports before 1.0.9 hold only the default one.
-                    chosen = wheels.tire_size(infos, rim, outer, item["Raw"]["SmallToMedRatio"], item["Raw"]["MedToLargeRatio"])
+                    ratios = item["Raw"].get("SmallToMedRatio"), item["Raw"].get("MedToLargeRatio")
+                    chosen = wheels.tire_size(infos, rim, outer, *ratios)
                     tag = ((desc.get("Raw") or {}).get("Tag") or {}).get("Asset", "").lower()
                     mesh = next((m for m in chosen["Meshes"] if ((m.get("Tag") or {}).get("Asset") or "").lower() == tag), chosen["Meshes"][0])
                     if mesh["MeshGuid"] in uses:
@@ -414,6 +427,8 @@ def assemble_existing(manifest_path, objects):
                               "one sidewall %+.4f m, from the tire configuration and the %.3f m rim%s"
                               % (info["InnerDiameter"], offsets[0], offsets[1], offsets[2], rim,
                                  "" if info is chosen else "; the game's %.3f m sidewall mesh is not in this export" % chosen["InnerDiameter"]))
+                    if None in ratios:
+                        status += wheels.TIRE_SIZE_UNCHECKED
                 else:
                     status = "Tire dimensions unresolved: source size preserved."
                     diagnostics.append(status + " " + item["Asset"])
@@ -439,7 +454,8 @@ def assemble_existing(manifest_path, objects):
                 inst["dimension_status"] = status
                 inst["source_item_json"] = json.dumps(item["Raw"])
                 if offsets:
-                    wheels.fit(inst.all_objects, offsets, tire=True)
+                    # NFS Heat's tire shader moves the other sidewall where g_facingParam.y <= 0: right wheels.
+                    wheels.fit(inst.all_objects, offsets, tire=True, other_sidewall=games.of(data) == "heat" and not facing["Left"])
                 if brake:
                     wheels.size_brakes(inst.all_objects, brake)
                 used.add(use["MeshId"])
@@ -624,7 +640,7 @@ def assemble_existing(manifest_path, objects):
         instance(meshid, leftovers, records[meshid]["Asset"].rsplit("/", 1)[-1])
         diagnostics.append("No selected blueprint/item placement: " + records[meshid]["Asset"])
     _suppress_duplicates(root)
-    diagnostics += list(STANDING_NOTES)
+    diagnostics += list(standing_notes(games.of(data)))
     root["diagnostics_json"] = json.dumps(diagnostics)
     bpy.context.view_layer.update()
     return root, diagnostics

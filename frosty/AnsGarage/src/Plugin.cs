@@ -56,7 +56,7 @@ namespace AnsGarage
             if (Interlocked.Exchange(ref busy, 1) != 0) return;
             try
             {
-                if (!ProfilesLibrary.IsLoaded(ProfileVersion.NeedForSpeedUnbound)) throw new InvalidOperationException("Load the NFS Unbound profile first.");
+                Core.RequireGame();
                 using (var options = new Options())
                 {
                     if (options.ShowDialog() != DialogResult.OK) return;
@@ -184,7 +184,7 @@ namespace AnsGarage
         private System.ComponentModel.BackgroundWorker worker;
         public VehiclePicker()
         {
-            Ui.Setup(this, "Choose an NFS Unbound vehicle");
+            Ui.Setup(this, "Choose an " + Core.GameTitle + " vehicle");
             var g = Ui.Grid(1);
             g.Controls.Add(Ui.Text("Search by in-game name or folder:"));
             g.Controls.Add(search); g.Controls.Add(list); g.Controls.Add(status);
@@ -270,7 +270,9 @@ namespace AnsGarage
     {
         public int Schema = 1;
         public string PluginVersion = Core.Version;
-        public string Target = "HarGabt 1.0.7 v1.0.7_26.10.12 / NFS Unbound";
+        public string Target = "HarGabt 1.0.7 v1.0.7_26.10.12 / " + Core.GameTitle;
+        // "unbound" or "heat": the add-on takes the game's shader profiles and rules from it.
+        public string Game = Core.Game;
         public string Scope, CreatedUtc, MeshSetPluginVersion, Blueprint;
         // The vehicle's own RaceVehicleItemData (chosen in the list), when its bundle has a twin (a Cop Edition).
         public string Item;
@@ -483,12 +485,13 @@ namespace AnsGarage
         // Shared textures that vehicle shaders read by default (swatch atlases, trim swatches, flake normals, grime masks).
         // The asset list ships next to the plugin (generated from the Blender add-on's compiled shader profiles).
         // They are the same for every car (about 240 MB), so they are a shared part: Export shared parts writes them once
-        // into the given folder (AnsGarage_ShaderTextures), where the Blender add-on finds them, and skips them when the
+        // into the given folder (AnsGarage_<Game>_ShaderTextures), where the Blender add-on finds them, and skips them when the
         // folder already holds every listed texture.
         public static void ExportShaderDefaults(string target)
         {
-            string list=Path.Combine(Path.GetDirectoryName(typeof(Batch).Assembly.Location),"UnboundShaderDefaults.json");
-            if(!File.Exists(list)) throw new FileNotFoundException("UnboundShaderDefaults.json missing next to the plugin");
+            string listName=(Core.Game=="heat"?"Heat":"Unbound")+"ShaderDefaults.json";
+            string list=Path.Combine(Path.GetDirectoryName(typeof(Batch).Assembly.Location),listName);
+            if(!File.Exists(list)) throw new FileNotFoundException(listName+" missing next to the plugin");
             var names=Newtonsoft.Json.Linq.JArray.Parse(File.ReadAllText(list)).Select(t=>(string)t).ToList();
             if(HasTextures(target,names)) return;
             var run=new MaterialRun(target,"shader defaults");

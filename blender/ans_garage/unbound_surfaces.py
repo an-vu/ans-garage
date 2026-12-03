@@ -8,6 +8,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from . import games
+
 
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
@@ -242,7 +244,8 @@ def reads_conditions(source):
     key = source.get("unbound_source_json", "")
     if key not in _READS_CONDITIONS:
         P = profiles_module()
-        profile = P.profile_for(json.loads(key or "{}"))
+        state = json.loads(key or "{}")
+        profile = P.profile_for(state) if games.of(state) in P.CONDITION_GAMES else None
         _READS_CONDITIONS[key] = bool(profile and any(e["Name"] in P.CONDITIONS for x in profile["Entries"] for e in x["Externals"]))
     return _READS_CONDITIONS[key]
 
@@ -308,7 +311,7 @@ def profile_slot(obj, index, slot, material, state, export_path, documents, basi
         state["ParameterOverrides"] = P.plate_text_values("")
     profile = P.profile_for(state)
     if profile is None:
-        status = P.report_for(shader)
+        status = P.report_for(shader, games.of(state))
         report["Unsupported"].append({"Object": obj.name, "Slot": index, "Shader": state.get("Shader"),
                                       "Reason": status.get("Reason") or status.get("Status") or "No compiled profile"})
         return
@@ -367,7 +370,7 @@ def profile_slot(obj, index, slot, material, state, export_path, documents, basi
     if ikey not in caches:
         import bpy
         import importlib
-        shader_textures = importlib.import_module(__package__).library_folder(bpy.context, "shader")
+        shader_textures = importlib.import_module(__package__).library_folder(bpy.context, "shader", games.of(state))
         caches[ikey] = P.Images(root, [shader_textures, obj.get("unbound_override_textures", "")])
     if ("runtime", str(car)) not in caches:
         caches[("runtime", str(car))] = P.runtime_values(car)
@@ -403,8 +406,9 @@ def profile_slot(obj, index, slot, material, state, export_path, documents, basi
         return str(caches[akey]) if isinstance(caches[akey], P.Unsupported) else (plans, caches[akey])
 
     def conditioned(tints):
-        result, issue = planned(caches["conditions"], tints), None
-        if isinstance(result, str) and caches["conditions"]:
+        conditions = caches["conditions"] and games.of(state) in P.CONDITION_GAMES
+        result, issue = planned(conditions, tints), None
+        if isinstance(result, str) and conditions:
             # Built clean and dry rather than not at all; the reason goes in the surface evidence.
             result, issue = planned(False, tints), result
         return result, issue
@@ -466,7 +470,7 @@ def profile_slot(obj, index, slot, material, state, export_path, documents, basi
         "Live": sorted(map(list, p["live"])),
         # Runtime controls are per car: a group with live paint belongs to its car.
         "Scope": scope if any(n not in P.CONDITIONS for n, _ in p["live"]) else None}).encode()).hexdigest()
-    label = "Unbound | %s | %s" % (shader.rsplit("/", 1)[-1], identity[:8])
+    label = "%s | %s | %s" % (games.LABELS[games.of(state)], shader.rsplit("/", 1)[-1], identity[:8])
     group, connected = P.build_group(entry, p, ctx, identity, label)
     unsupported = [{"Output": k, "Reason": v} for k, v in P.UNSUPPORTED_OUTPUTS.items() if k in entry["Outputs"]]
     for k, why in entry.get("OmittedOutputs", {}).items():
@@ -479,11 +483,11 @@ def profile_slot(obj, index, slot, material, state, export_path, documents, basi
         if isinstance(rt2x, tuple) or float(rt2x) != 0.0:
             unsupported.append({"Output": "RT2.x", "Reason": "Non-zero fourth-target channel with unknown deferred meaning"})
     entry_report = {"Identity": identity, "Shader": shader, "PixelPrograms": entry["Programs"], "VertexLayout": layout,
-                    "ShaderDatabaseSHA256": P.profiles()["DatabaseSHA256"], "Connected": connected,
+                    "ShaderDatabaseSHA256": P.profiles(games.of(state))["DatabaseSHA256"], "Connected": connected,
                     "RuntimeInputs": p["applied"], "RuntimeNotes": runtime_notes,
                     "PerInstanceInputs": {k: {"Value": v, "Evidence": "wheel facing from assembly; pixel program lerps "
                                                                       "rear->front parameters by this value"}
-                                          for k, v in p["input_consts"].items()},
+                                          for k, v in p["input_consts"].items() if not k.startswith("Engine:")},
                     "FoldedTextures": entry["FoldedSlots"] + p.get("folded_textures", []), "Inputs": p["inputs"],
                     "VertexElements": renames[0],
                     "Basis": basis, "Notes": ctx["notes"], "Unsupported": unsupported,

@@ -35,6 +35,10 @@ namespace AnsGarage
         private static volatile bool cancelled;
         private static volatile Batch running;
 
+        // NFS Heat: the shader textures only. Its tires, rims and plates aren't read by the Blender add-on yet (the
+        // fitting and plate rules were read in NFS Unbound's shaders and data only).
+        private static bool Offered(int part) { return part == 0 || Core.Game != "heat"; }
+
         public static void ThrowIfCancelled() { if (cancelled) throw new OperationCanceledException(); }
 
         // A library's batch, so Cancel reaches it.
@@ -45,9 +49,10 @@ namespace AnsGarage
             if (Interlocked.Exchange(ref busy, 1) != 0) return;
             try
             {
+                Core.RequireGame();
                 if (!Choose()) return;
                 string root = lastFolder;
-                bool shader = Ticked[0], tires = Ticked[1], rims = Ticked[2], plates = Ticked[3], frames = Ticked[4];
+                bool shader = Ticked[0], tires = Ticked[1] && Offered(1), rims = Ticked[2], plates = Ticked[3], frames = Ticked[4];
                 var lines = new List<string>();
                 cancelled = false; running = null;
                 FrostyTaskWindow.Show("An's Garage: export shared parts", "Reading game data", task => {
@@ -58,20 +63,20 @@ namespace AnsGarage
                     };
                     if (shader)
                         step("Shader textures", () => {
-                            string dir = Path.Combine(root, "AnsGarage_ShaderTextures");
+                            string dir = Path.Combine(root, Core.SharedFolder("ShaderTextures"));
                             Batch.ExportShaderDefaults(dir);
                             var all = (JArray)JObject.Parse(File.ReadAllText(Path.Combine(dir, "textures.json")))["Textures"];
                             int failed = all.Count(t => (string)t["Status"] != "exported");
                             return (all.Count - failed) + " textures" + (failed > 0 ? " (" + failed + " couldn't be exported)" : "");
                         });
                     if (tires)
-                        step("Tires", () => ((JArray)TireLibrary.Export(Path.Combine(root, "AnsGarage_TireLibrary"), task)["Tires"]).Count + " tires");
+                        step("Tires", () => ((JArray)TireLibrary.Export(Path.Combine(root, Core.SharedFolder("TireLibrary")), task)["Tires"]).Count + " tires");
                     if (rims)
-                        step("Rims", () => ((JArray)RimLibrary.Export(Path.Combine(root, "AnsGarage_RimLibrary"), task)["Rims"]).Count + " rims");
+                        step("Rims", () => ((JArray)RimLibrary.Export(Path.Combine(root, Core.SharedFolder("RimLibrary")), task)["Rims"]).Count + " rims");
                     // Plates and frames share one library; the part not ticked is kept from the existing one.
                     if (plates || frames)
                         step(plates && frames ? "License plates and frames" : plates ? "License plates" : "Plate frames", () => {
-                            var index = PlateLibrary.Export(Path.Combine(root, "AnsGarage_PlateLibrary"), task, plates, frames);
+                            var index = PlateLibrary.Export(Path.Combine(root, Core.SharedFolder("PlateLibrary")), task, plates, frames);
                             return ((JArray)index["Plates"]).Count + " plates, " + ((JArray)index["Frames"]).Count + " frames";
                         });
                 }, true, task => { cancelled = true; var b = running; if (b != null) b.Cancel = true; });
@@ -93,11 +98,12 @@ namespace AnsGarage
                 layout.Controls.Add(new Label { AutoSize = true, Margin = new Padding(0, 0, 0, 8),
                     Text = "What every car can use. Export it once into one folder; the Blender add-on\n" +
                            "finds it there (its preferences: Shared parts folder)." });
-                var boxes = Labels.Select((label, i) => new CheckBox { Text = label, Checked = Ticked[i], AutoSize = true }).ToList();
+                var boxes = Labels.Select((label, i) => new CheckBox { Text = Offered(i) ? label : label + " (NFS Unbound only)",
+                    Checked = Ticked[i] && Offered(i), Enabled = Offered(i), AutoSize = true }).ToList();
                 foreach (var b in boxes) layout.Controls.Add(b);
                 var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, AutoSize = true, Margin = new Padding(0, 8, 0, 0) };
                 var all = new Button { Text = "All / none", AutoSize = true };
-                all.Click += (s, e) => { bool on = !boxes.All(b => b.Checked); foreach (var b in boxes) b.Checked = on; };
+                all.Click += (s, e) => { bool on = !boxes.Where(b => b.Enabled).All(b => b.Checked); foreach (var b in boxes.Where(b => b.Enabled)) b.Checked = on; };
                 var ok = new Button { Text = "Export...", AutoSize = true, DialogResult = DialogResult.OK };
                 var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
                 buttons.Controls.AddRange(new Control[] { all, ok, cancel });
@@ -106,9 +112,9 @@ namespace AnsGarage
                 form.AcceptButton = ok;
                 form.CancelButton = cancel;
                 if (form.ShowDialog() != DialogResult.OK) return false;
-                for (int i = 0; i < boxes.Count; i++) Ticked[i] = boxes[i].Checked;
+                for (int i = 0; i < boxes.Count; i++) if (Offered(i)) Ticked[i] = boxes[i].Checked;
             }
-            if (!Ticked.Any(t => t)) { MessageBox.Show("Nothing ticked, so nothing was exported.", "An's Garage"); return false; }
+            if (!Ticked.Where((t, i) => t && Offered(i)).Any()) { MessageBox.Show("Nothing ticked, so nothing was exported.", "An's Garage"); return false; }
             using (var folder = new FolderBrowserDialog { Description = "Choose the shared parts folder (each library gets its own subfolder)",
                                                           SelectedPath = lastFolder ?? "" })
             {
@@ -139,10 +145,16 @@ namespace AnsGarage
 
         private static IEnumerable List(object o, string field) { return (Batch.Get(o, field) as IEnumerable) ?? new object[0]; }
 
+        private static JToken Ratio(object item, string field)
+        {
+            object value = Batch.Get(item, field);
+            return value == null ? JValue.CreateNull() : new JValue(Convert.ToDouble(value));
+        }
+
         public static JObject Export(string output, FrostyTaskWindow task)
         {
             Directory.CreateDirectory(output);
-            var index = new JObject { { "Schema", 1 }, { "PluginVersion", new Manifest().PluginVersion }, { "Brands", new JArray(Brands) } };
+            var index = new JObject { { "Schema", 1 }, { "PluginVersion", new Manifest().PluginVersion }, { "Game", Core.Game }, { "Brands", new JArray(Brands) } };
             // 1. Meshes and their materials, one export folder per brand (the normal batch path, without car assembly).
             foreach (string brand in Brands)
             {
@@ -201,8 +213,9 @@ namespace AnsGarage
                 tires.Add(new JObject { { "Asset", e.Name }, { "Brand", char.ToUpper(brand[0]) + brand.Substring(1) },
                     { "Name", (string)ui["LongName"] ?? leaf }, { "Position", location == null ? null : location.ToString() },
                     { "Lettering", bomb >= 0 ? "Brand" : "Plain" }, { "Sizes", sizes },
-                    { "SmallToMedRatio", Convert.ToDouble(Batch.Get(item, "SmallToMedRatio")) },
-                    { "MedToLargeRatio", Convert.ToDouble(Batch.Get(item, "MedToLargeRatio")) }, { "UI", ui } });
+                    // NFS Heat's tire items have no size thresholds: null, not 0.
+                    { "SmallToMedRatio", Ratio(item, "SmallToMedRatio") },
+                    { "MedToLargeRatio", Ratio(item, "MedToLargeRatio") }, { "UI", ui } });
             }
             index["Tires"] = tires;
             index["Blueprints"] = blueprints;

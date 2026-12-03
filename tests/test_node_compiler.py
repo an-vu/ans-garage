@@ -4,7 +4,7 @@ Textures are replaced by an analytic function of game-space coordinates in BOTH 
 tests the translation of every operation, input conversion (UV flip, byte-colour decode, axes) and branch.
 blender --background --factory-startup --python test_node_compiler.py -- <addon dir> <materials.json> <report.json>
 """
-import importlib.util
+import importlib
 import json
 import math
 import sys
@@ -15,12 +15,9 @@ import numpy as np
 
 args = sys.argv[sys.argv.index("--") + 1:]
 addon, materials, out = Path(args[0]), Path(args[1]), Path(args[2])
-spec = importlib.util.spec_from_file_location("unbound_profiles_test", addon / "unbound_profiles.py")
-P = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(P)
-mspec = importlib.util.spec_from_file_location("unbound_materials_test", addon / "unbound_materials.py")
-M = importlib.util.module_from_spec(mspec)
-mspec.loader.exec_module(M)
+sys.path.insert(0, str(addon.parent))
+P = importlib.import_module(addon.name + ".unbound_profiles")
+M = importlib.import_module(addon.name + ".unbound_materials")
 
 N = 48  # N*N samples
 DEBUG = args[3] if len(args) > 3 else None

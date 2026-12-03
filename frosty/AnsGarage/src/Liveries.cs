@@ -135,6 +135,7 @@ namespace AnsGarage
             }
             run.SaveTextureIndex("Livery textures exported by An's Garage for Frosty; game data, keep private.", true);
             index["PluginVersion"] = Core.Version;
+            index["Game"] = Core.Game;
             index["Parameters"] = new JObject { { "Diffuse", "Ext_T_Livery_Diffuse" }, { "Material", "Ext_T_Livery_Material" } };
             index["Liveries"] = new JArray(rows.OrderBy(r => (string)r["Label"], StringComparer.OrdinalIgnoreCase));
             MaterialRun.WriteJson(indexPath, index);

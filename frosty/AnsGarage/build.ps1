@@ -1,5 +1,5 @@
 param([string]$FrostyDir)
-# Builds bin\AnsGarage.dll (+ UnboundShaderDefaults.json). Copy both into Frosty's Plugins folder.
+# Builds bin\AnsGarage.dll (+ the shader texture lists, <Game>ShaderDefaults.json). Copy them into Frosty's Plugins folder.
 $ErrorActionPreference = 'Stop'
 if (!$FrostyDir) { . (Join-Path $PSScriptRoot '..\..\tools\settings.ps1'); $FrostyDir = $Settings.frosty_dir }
 $FrostyDir = (Resolve-Path -LiteralPath $FrostyDir).Path
@@ -15,5 +15,5 @@ $arguments += $refs | ForEach-Object { '/reference:' + $_ }
 $arguments += Get-ChildItem (Join-Path $PSScriptRoot 'src') -Filter *.cs | ForEach-Object { $_.FullName }
 & $compiler @arguments
 if ($LASTEXITCODE -ne 0) { throw 'Compilation failed' }
-Copy-Item (Join-Path $PSScriptRoot 'UnboundShaderDefaults.json') $destination -Force
+Copy-Item (Join-Path $PSScriptRoot '*ShaderDefaults.json') $destination -Force
 Write-Output "Built $destination\AnsGarage.dll"

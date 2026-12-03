@@ -1,3 +1,14 @@
+# 1.3.0
+
+- **NFS Heat.** With Heat loaded in Frosty, **Export vehicle...** lists Heat's vehicles (162) and exports one like an Unbound car. Any other game is refused with "Load NFS Unbound or NFS Heat first".
+  - Heat's vehicle body mesh is the asset `<blueprint>_mesh` (its rendering component has no mesh field); its part bundles are found by their `_Bundle` name or the blueprint's GUID.
+  - Heat's tire items have no sidewall size thresholds: written as null.
+  - The vehicle list is cached per game (`vehicle-catalog-<game>.json`).
+- **Every exported file names its game** (`"Game": "unbound"` or `"heat"`): the manifest, materials, assembly, liveries and every shared part's index. An's Garage for Blender 1.3.0 reads it.
+- **Shared part folders carry the game's name:** `AnsGarage_Unbound_ShaderTextures`, `AnsGarage_Unbound_TireLibrary`, ... and `AnsGarage_Heat_ShaderTextures`, so one shared parts folder serves both games. Folders exported before (`AnsGarage_ShaderTextures`, ...) are still found by the add-on.
+- **Export shared parts with Heat loaded** offers the shader textures only (`HeatShaderDefaults.json`, next to the plugin); tires, rims and plates are greyed out, since the add-on doesn't read Heat's yet.
+- Unbound exports are unchanged: the Audi S5 exported with 1.3.0 has the same `materials.json` and `assembly.json` as before (apart from the game name, version and time) and the same 232 part and texture files.
+
 # 1.2.2
 
 - No changes; version kept in step with An's Garage for Blender 1.2.2.

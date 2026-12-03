@@ -180,7 +180,7 @@ def _named_properties(g, moving, controls, skipped, issues):
     for node, n in g.nodes.items():
         if n["Type"] != "NamedAnimationPropertyEntityData" or not any(s == node for s, *_ in g.props):
             continue
-        key = ((n["Raw"].get("Info") or {}).get("Asset") or node).rsplit("/", 1)[-1].split("propertyinfo_")[-1].lower()
+        key = ((n["Raw"].get("Info") or {}).get("Asset") or node).rsplit("/", 1)[-1].lower().split("propertyinfo_")[-1]
         for target, tf in g.out(node, "Value"):
             if g.type(target) != "TransformAnimationEntityData" or tf != field("T"):
                 skipped.append({"Control": key, "Reason": "drives %s (a runtime effect, not a moving part)" % g.type(target)})

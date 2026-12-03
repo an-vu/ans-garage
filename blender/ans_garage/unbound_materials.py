@@ -50,6 +50,8 @@ class Resolver:
     def __init__(self, document):
         if document.get("Schema") != 1:
             raise ValueError("Unsupported materials manifest schema")
+        from . import games
+        self.game = games.of(document)
         self.document = document
         self.nodes = {n["Id"]: n for n in document["Nodes"]}
         self.textures = {t["ResourceId"]: t for t in document["Textures"]}
@@ -83,6 +85,8 @@ class Resolver:
     def resolve(self, mesh, slot, variant=None):
         base = self.node(slot["Source"])
         state = self.shader(base["Raw"]["Shader"])
+        # The shader's game: the same shader name is another program in each game.
+        state["Game"] = self.game
         state["BaseNode"] = base["Id"]
         if variant:
             matches = [a for a in variant["Assignments"] if slot["Index"] in a["Slots"]]
@@ -92,13 +96,15 @@ class Resolver:
                 assignment = matches[0]
                 if assignment.get("Material", {}).get("Node") != base["Id"]:
                     raise ValueError("Variant base-material identity mismatch")
-                override = self.node(assignment["Override"])
-                shader = override["Raw"]["Shader"]
-                # Matches Frosty's MeshMaterialCollection shader replacement policy.
-                if shader.get("Shader", {}).get("Kind") not in (None, "Null"):
-                    state["Parameters"] = {p: {} for p in PARAMETERS}
-                self.shader(shader, state)
-                state["OverrideNode"] = override["Id"]
+                # A row whose material variation is null keeps the base material (NFS Heat's databases have such rows).
+                if assignment["Override"].get("Kind") != "Null":
+                    override = self.node(assignment["Override"])
+                    shader = override["Raw"]["Shader"]
+                    # Matches Frosty's MeshMaterialCollection shader replacement policy.
+                    if shader.get("Shader", {}).get("Kind") not in (None, "Null"):
+                        state["Parameters"] = {p: {} for p in PARAMETERS}
+                    self.shader(shader, state)
+                    state["OverrideNode"] = override["Id"]
             # Some Frostbite profiles store DB texture parameters separately.
             for row in variant.get("Raw", {}).get("Materials", []):
                 if row.get("Material", {}).get("Node") == base["Id"]:

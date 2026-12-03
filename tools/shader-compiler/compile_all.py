@@ -1,4 +1,4 @@
-"""Vehicle-agnostic shader profiles for every shader in the v293 vehicle shader database.
+"""Vehicle-agnostic shader profiles for every shader in a game's vehicle shader database (games.py).
 
 Unlike profile_compiler.py (one export's material states and vertex layouts), this compiles every program for every
 vertex declaration in the database:
@@ -8,14 +8,13 @@ vertex declaration in the database:
   - every material-bindable texture stays a texture (the add-on folds bound textures whose texels are uniform);
   - interpolants are named by declaration element ("Elem<i>.<k>"); the add-on maps elements to the section's usages.
 
-usage: compile_all.py <out.json> [--jobs N] [--timeout S] [shader filter ...]
+usage: compile_all.py <out.json> [--game unbound|heat] [--jobs N] [--timeout S] [shader filter ...]
        compile_all.py --worker <shader hash> <cache.json>
 Formulas only; no game bytecode or textures are written. The same compiler and inputs give the same file.
 """
 import hashlib
 import json
 import os
-import re
 import subprocess
 import sys
 import time
@@ -25,12 +24,11 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(HERE.parent))
-from settings import path as setting  # noqa: E402
+import games  # noqa: E402
+import reader  # noqa: E402
 
-DATA = setting("shader_data_dir")  # game-derived inputs (disassembly, parsed shader database); never committed
-SOURCES = ("compile_all.py", "profile_compiler.py", "dxil_eval.py", "dag_tools.py", "build_profile.py", "make_profiles.py",
-           "analyze_ps.py")
+SOURCES = ("compile_all.py", "profile_compiler.py", "dxil_eval.py", "dxbc_eval.py", "reader.py", "games.py", "dag_tools.py",
+           "build_profile.py", "make_profiles.py", "analyze_ps.py")
 INPUT_FILES = ("parsed.json", "all-shader-programs.json", "default-texture-names.json")
 INPUT_FOLDERS = ("asm", "shader-defaults")
 
@@ -38,7 +36,8 @@ INPUT_FOLDERS = ("asm", "shader-defaults")
 def cache_dir():
     """The per-shader results of this compiler on these inputs: a folder per key (the compiler's source, the input files'
     contents, the input folders' file names, sizes and times), so a changed compiler or input never reuses a result."""
-    h = hashlib.sha256()
+    DATA = games.data()
+    h = hashlib.sha256(games.NAME.encode())
     for name in SOURCES:
         h.update((HERE / name).read_bytes())
     for name in INPUT_FILES:
@@ -73,14 +72,12 @@ def djb(name):
 
 
 def known_names():
+    """{shader name hash: asset name} from the lists of names in the game's data folder."""
     names = {}
-    for f in ("vehicle-shader-programs.json",):
-        for n in json.loads((DATA / f).read_text()):
-            names[str(djb(n))] = n
-    extra = DATA / "shader-names.json"
-    if extra.is_file():
-        for n in json.loads(extra.read_text()):
-            names[str(djb(n))] = n
+    for f in ("vehicle-shader-programs.json", "shader-names.json"):
+        if (games.data() / f).is_file():
+            for n in json.loads((games.data() / f).read_text()):
+                names[str(djb(n))] = n
     return names
 
 
@@ -90,6 +87,7 @@ def worker(shader, out_path):
     import make_profiles as mp
     import profile_compiler as pc
 
+    DATA = games.data()
     bp.PROGRAMS_FILE = "all-shader-programs.json"
     programs = bp._cached("all-shader-programs.json")
     parsed = bp._cached("parsed.json")[0]
@@ -114,11 +112,10 @@ def worker(shader, out_path):
         path = DATA / "asm" / (ps + ".asm")
         if not path.is_file():
             continue
-        text = path.read_text()
-        targets = len(re.findall(r"^; SV_Target\s+\d+\s+xyzw", text.split("define void")[0], re.M))
-        if targets >= 4:
+        kind = reader.pixel_kind(path.read_text())
+        if kind == "gbuffer":
             gbuf.append((count, ps))
-        elif targets == 2 and "dx.op.discard" not in text:
+        elif kind == "forward":
             fwd.append((count, ps))
     rep = {"Programs": len(sols), "GBufferPrograms": len(gbuf), "ForwardPrograms": len(fwd)}
     if gbuf:
@@ -157,6 +154,7 @@ def main(argv):
         else:
             filters.append(argv[i])
             i += 1
+    DATA = games.data()
     programs = json.loads((DATA / "all-shader-programs.json").read_text())
     names = known_names()
     shaders = [h for h in programs if not filters or any(f in h or f in names.get(h, "") for f in filters)]
@@ -213,8 +211,9 @@ def main(argv):
                 e["StateBit9"] = sorted({b for ps in e["Programs"] for b in bit9.get(ps, ())})
             profiles[h] = r["Profile"]
     import profile_compiler as pc
-    doc = {"Schema": 3, "Generator": "compile_all.py (DXC disassembly of the v293 vehicle shader database; symbolic "
-                                     "evaluation with parameters symbolic; one entry per program/vertex-declaration result)",
+    doc = {"Schema": 3, "Generator": "compile_all.py (%s disassembly of the v%d vehicle shader database; symbolic "
+                                     "evaluation with parameters symbolic; one entry per program/vertex-declaration result)"
+                                     % (games.fact("Disassembler"), games.fact("Database")),
            "DatabaseSHA256": pc.DB_SHA256, "Keys": "DJB2-xor hash of the lower-case shader asset name",
            "Profiles": profiles, "Report": report}
     text = json.dumps(doc, separators=(",", ":"))
@@ -226,6 +225,10 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    if "--game" in sys.argv:
+        at = sys.argv.index("--game")
+        games.select(sys.argv[at + 1])
+        del sys.argv[at:at + 2]
     if sys.argv[1] == "--worker":
         worker(sys.argv[2], sys.argv[3])
     else:

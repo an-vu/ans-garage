@@ -10,13 +10,17 @@ shown as modelled (W = 0).
 Checked in a frame capture (Lotus Evija rear wheel): tire W = (rim diameter - InnerDiameter) / 2, (tire diameter -
 OuterDiameter) / 2, 0, rim width - Width, the sidewall size picked by the rim/tire ratio; factory rim W = 0.
 
+NFS Heat's wheel vertex shaders are the same formula with one more case: a tire whose g_facingParam.y is not above 0
+moves its other sidewall, by W.w * (1 - Color0.a). Read in Heat's own programs; which wheels have that facing and the
+W the game feeds follow NFS Unbound's capture (right wheels -1), unchecked in Heat.
+
 Brake discs and calipers: their vertex shaders scale the whole mesh about the wheel centre by
 g_brakeAndCaliperCustomizeParam.x = rim diameter x the rim's BrakeDiscRatio / 0.4 (a 0.4 m reference disc; same
 capture: 0.57221 x 0.77 / 0.4 = 1.1015). Done here by a "Brake size" modifier.
 """
 GROUP = "Unbound | Wheel fit"
 MODIFIER = "Wheel fit"
-VERSION = 2
+VERSION = 3
 INPUTS = ("Radial offset at blue 0 (W.y)", "Radial offset at blue 1 (W.x + W.z)", "Axle offset (W.w)")
 BRAKE_GROUP = "Unbound | Brake size"
 BRAKE_MODIFIER = "Brake size"
@@ -54,11 +58,18 @@ def brake_scale(rim, diameter=None):
 
 def tire_size(sizes, rim, diameter, small_to_med, med_to_large):
     """The tire mesh size the game shows for a rim/tire diameter ratio: the small sidewall at SmallToMedRatio or above,
-    the large one below MedToLargeRatio, else the medium one. `sizes` are TireMeshInfos (or library sizes)."""
+    the large one below MedToLargeRatio, else the medium one. `sizes` are TireMeshInfos (or library sizes).
+    NFS Heat's tire items carry no thresholds (None): the size whose bead is nearest the rim is taken; the game's own
+    rule is unchecked (TIRE_SIZE_UNCHECKED goes into the wheel's fit status)."""
     ordered = sorted(sizes, key=lambda s: -s["InnerDiameter"])
+    if small_to_med is None or med_to_large is None:
+        return min(ordered, key=lambda s: abs(s["InnerDiameter"] - rim))
     ratio = rim / diameter
     k = 0 if ratio >= small_to_med else 1 if ratio >= med_to_large else 2
     return ordered[min(k, len(ordered) - 1)]
+
+
+TIRE_SIZE_UNCHECKED = "; sidewall size by the nearest bead (the item has no size thresholds: the game's rule is unchecked)"
 
 
 def tire_offsets(size, diameter, rim, width):
@@ -91,6 +102,7 @@ def node_group():
     io.new_socket("Colour attribute", in_out="INPUT", socket_type="NodeSocketString")
     io.new_socket("Byte colour (sRGB)", in_out="INPUT", socket_type="NodeSocketBool")
     io.new_socket("Tire (one sidewall moves)", in_out="INPUT", socket_type="NodeSocketBool")
+    io.new_socket("Tire's other sidewall (NFS Heat, right wheels)", in_out="INPUT", socket_type="NodeSocketBool")
     nodes, link = g.nodes, g.links.new
     gi, go = nodes.new("NodeGroupInput"), nodes.new("NodeGroupOutput")
 
@@ -131,10 +143,11 @@ def node_group():
     out.operation = "SCALE"
     link(unit.outputs["Vector"], out.inputs[0])
     link(radial, out.inputs["Scale"])
-    # Rims: P.x += (0.5 - alpha) * 2 * W.w; tires: P.x -= alpha * W.w
+    # Rims: P.x += (0.5 - alpha) * 2 * W.w; tires: P.x -= alpha * W.w, or P.x += (1 - alpha) * W.w (the other sidewall)
     alpha = rgba.outputs["Alpha"]
     both = math("MULTIPLY_ADD", alpha, -2.0, 1.0)
-    side = math("MULTIPLY_ADD", gi.outputs["Tire (one sidewall moves)"], math("SUBTRACT", math("MULTIPLY", alpha, -1.0), both), both)
+    one = math("SUBTRACT", gi.outputs["Tire's other sidewall (NFS Heat, right wheels)"], alpha)
+    side = math("MULTIPLY_ADD", gi.outputs["Tire (one sidewall moves)"], math("SUBTRACT", one, both), both)
     axial = nodes.new("ShaderNodeCombineXYZ")
     link(math("MULTIPLY", side, w_w), axial.inputs["X"])
     offset = nodes.new("ShaderNodeVectorMath")
@@ -156,9 +169,10 @@ def _set_input(modifier, identifier, value):
         modifier[identifier] = value
 
 
-def fit(objects, offsets, tire=False):
+def fit(objects, offsets, tire=False, other_sidewall=False):
     """Give each mesh with vertex colours a Wheel fit modifier with these offsets in metres (W.y, W.x + W.z, W.w), as a
-    tire (one sidewall moves) or a rim. Meshes without vertex colours are left as modelled. Returns the fitted objects."""
+    tire (one sidewall moves; `other_sidewall`: NFS Heat's right wheels) or a rim. Meshes without vertex colours are
+    left as modelled. Returns the fitted objects."""
     group = node_group()
     ids = {i.name: i.identifier for i in group.interface.items_tree if getattr(i, "in_out", None) == "INPUT"}
     fitted = []
@@ -173,6 +187,7 @@ def fit(objects, offsets, tire=False):
         _set_input(m, ids["Colour attribute"], colour.name)
         _set_input(m, ids["Byte colour (sRGB)"], colour.data_type == "BYTE_COLOR")
         _set_input(m, ids["Tire (one sidewall moves)"], bool(tire))
+        _set_input(m, ids["Tire's other sidewall (NFS Heat, right wheels)"], bool(tire and other_sidewall))
         o["unbound_wheel_fit"] = [float(v) for v in offsets]
         o["unbound_wheel_fit_tire"] = bool(tire)
         fitted.append(o)

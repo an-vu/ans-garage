@@ -1,6 +1,6 @@
 """Shader formula compiler library: turns a disassembled pixel program into a static-state surface formula.
 
-Used by compile_all.py, which builds blender/ans_garage/shader_profiles.json.gz for every vehicle shader.
+Used by compile_all.py, which builds blender/ans_garage/<game>_shader_profiles.json.gz for every vehicle shader.
 """
 import hashlib
 import json
@@ -16,29 +16,24 @@ import analyze_ps as ap
 import build_profile as bp
 import dag_tools as dt
 import dxil_eval as dx
+import games
 import make_profiles as mp
+import reader
 from dxil_eval import E, is_num
 
 dx.ROWDOT = True
 HERE = Path(__file__).parent
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from settings import path as setting  # noqa: E402
-
-DATA = setting("shader_data_dir")  # game-derived inputs (disassembly, parsed shader database); never committed
-DB_SHA256 = "db8ac19bb35c4cc8dd9a19e06c0dade4e74e3972d1f653a47b8a996ec6572096"
+DATA = games.data()  # game-derived inputs (disassembly, parsed shader database); never committed
+DB_SHA256 = games.fact("DatabaseSha256")
 FMT = {3: "Float3", 4: "Float4", 6: "Half2", 8: "Half4", 13: "UByte4N", 19: "Short2N", 23: "UShort4", 25: "UShort4N"}
-VIEW_BIND = 2  # per-view constants (3744 bytes) in these programs
+VIEW_BIND = games.fact("ViewBind")  # the per-view constants in these programs
 # Layouts are the database's vertex declarations: inputs are named by declaration element ("Elem<i>.<component>") and
 # mapped to usages per mesh section in the add-on. Element roles the routing heuristics rely on (Pos at element 0, a
 # Half4 position delta) are recorded per entry as AssumedUsages.
 ASSUMED = {}
-# Vertex outputs the pattern rules can't name, identified numerically: (vertex program, output row, column) -> semantic.
-# e797477f and c3873ad2 (caliper badge): row 1 = normalize(spin rotation about X of the object normal), so .x is the
-# object normal's x for any spin angle; both match 6fa9a803's recognised ObjectNormal.x (normalized) to 2e-16 over
-# 2000 random tangent-space inputs and angles. (The skinned badge program de1cb89d reads bone buffers: not verified.)
-VERIFIED_OUTPUTS = {("e797477f-bf3f-f595-6cf2-3d35a459885f", 1, 0): "ObjectNormal.x",
-                    ("c3873ad2-6a06-4d31-0c81-7c121d10aa61", 1, 0): "ObjectNormal.x"}
-VIEW_SEMANTICS = {(41, 0): "CameraPos.x", (41, 1): "CameraPos.y", (41, 2): "CameraPos.z", (0, 2): "Time"}
+# Per game (games.py): vertex outputs the pattern rules can't name, and the view constants whose meaning is known.
+VERIFIED_OUTPUTS = games.fact("VerifiedOutputs")
+VIEW_SEMANTICS = games.fact("ViewSemantics")
 
 
 # ------------------------------------------------------------------ vertex program routing
@@ -190,8 +185,8 @@ def vs_outputs(vs):
         old = dx.OPAQUE_LOOPS
         dx.OPAQUE_LOOPS = True
         try:
-            _, ev = dx.evaluate_ps((DATA / "asm" / (vs + ".asm")).read_text(), {})
-            _VS_EVAL[vs] = ev.outputs_rows
+            _, ev = reader.evaluate((DATA / "asm" / (vs + ".asm")).read_text(), {})
+            _VS_EVAL[vs] = visible_outputs(ev.outputs_rows) if reader.d3d11() else ev.outputs_rows
         except Exception:
             _VS_EVAL[vs] = {}
         finally:
@@ -200,19 +195,23 @@ def vs_outputs(vs):
 
 
 def view_space(vs, row, col):
-    """viewRow.w + dot(viewRow.xyz, worldPos - cameraPos) with view-matrix rows cb2[16..18] -> ViewPos.x/y/z."""
+    """viewRow.w + dot(viewRow.xyz, worldPos - cameraPos) with the game's view-matrix rows (Unbound: cb2[16..18],
+    camera position cb2[41]) -> ViewPos.x/y/z."""
+    if games.fact("ViewMatrix") is None:
+        return None
+    rows, camera = games.fact("ViewMatrix")
     expr = vs_outputs(vs).get((1, row, col))
     if not isinstance(expr, E):
         return None
     cbs = {(x.args[0], x.args[1], x.args[2]) for x in dt.topo([expr]) if x.op == "cb" and is_num(x.args[1])}
-    view_rows = {r for b, r, c in cbs if b == VIEW_BIND and r in (16, 17, 18)}
+    view_rows = {r for b, r, c in cbs if b == VIEW_BIND and r in rows}
     if len(view_rows) != 1:
         return None
     r = next(iter(view_rows))
-    needed = {(VIEW_BIND, r, c) for c in range(4)} | {(VIEW_BIND, 41, c) for c in range(3)}
-    if not needed <= cbs or {(b, rr) for b, rr, c in cbs if b == VIEW_BIND} - {(VIEW_BIND, r), (VIEW_BIND, 41)}:
+    needed = {(VIEW_BIND, r, c) for c in range(4)} | {(VIEW_BIND, camera, c) for c in range(3)}
+    if not needed <= cbs or {(b, rr) for b, rr, c in cbs if b == VIEW_BIND} - {(VIEW_BIND, r), (VIEW_BIND, camera)}:
         return None
-    return "ViewPos." + "xyz"[r - 16]
+    return "ViewPos." + "xyz"[rows.index(r)]
 
 
 def program_layouts(shader, ps, programs, layouts):
@@ -226,6 +225,134 @@ def program_layouts(shader, ps, programs, layouts):
         if len(usages) == 1:
             out[next(iter(usages))] += 1
     return dict(out)
+
+
+def visible_outputs(rows):
+    """Heat's vertex programs hide a part by writing select(part visible, value, 0) to every output, the position too
+    (the bit of the vertex's part in a mask of the instance buffer): a hidden part's triangles collapse and draw
+    nothing, so the outputs that reach a pixel are the values. Unbound's programs branch to an early-out for the same
+    (dxil_eval.early_out_blocks). Applies only when every output has that one condition."""
+    conditions = {v.args[0] for v in rows.values() if isinstance(v, E) and v.op == "select" and v.args[2] == 0}
+    if len(conditions) != 1:
+        return rows
+    visible = next(iter(conditions))
+    hidden = lambda v: isinstance(v, E) and v.op == "select" and v.args[0] is visible and v.args[2] == 0
+    if not all(hidden(v) or not isinstance(v, E) for v in rows.values()) or not any(hidden(v) for k, v in rows.items() if k[0] == 0):
+        return rows
+    return {k: v.args[1] if hidden(v) else v for k, v in rows.items()}
+
+
+def addends(expr):
+    """The addends of a sum."""
+    if isinstance(expr, E) and expr.op == "add":
+        return addends(expr.args[0]) + addends(expr.args[1])
+    return [expr]
+
+
+def graph_object_normal(frame):
+    """{expr: "ObjectNormal.<axis>"}: the vector a vertex program turns into the frame's world normal with the instance
+    matrix (n0 * row.x + n1 * row.y + n2 * row.z, the rows read from a buffer, then normalized). Empty unless the three
+    world-normal components agree on it."""
+    def matrix_row(expr):
+        found = {}
+        for t in addends(expr):
+            if not (isinstance(t, E) and t.op == "mul"):
+                return None
+            for a, b in (t.args, t.args[::-1]):
+                if isinstance(b, E) and b.op == "ch" and b.args[0].args[0] == "bufferLoad" and b.args[1] < 3 \
+                        and not (isinstance(a, E) and a.op == "ch" and a.args[0].args[0] == "bufferLoad"):
+                    found[b.args[1]] = a
+                    break
+            else:
+                return None
+        return found if sorted(found) == [0, 1, 2] else None
+
+    normal = None
+    for v, name in frame.items():
+        if not name.startswith("WorldNormal."):
+            continue
+        candidates = [v] + (list(v.args) if v.op == "mul" else [])
+        found = next((r for r in map(matrix_row, candidates) if r), None)
+        if found is None or normal not in (None, found):
+            return {}
+        normal = found
+    return {x: "ObjectNormal." + "xyz"[k] for k, x in normal.items() if isinstance(x, E)} if normal else {}
+
+
+def graph_view_fade(expr):
+    """1 - saturate(a sum over per-view constants): a per-vertex fade from the camera environment (in Heat's glass
+    programs: cb2[38..39] against the position). The add-on takes it as 1, no attenuation."""
+    if not (isinstance(expr, E) and expr.op in ("add", "sub")):
+        return False
+    one, rest = (expr.args[0], expr.args[1]) if expr.args[0] == 1 else (expr.args[1], expr.args[0])
+    if one != 1 or not isinstance(rest, E):
+        return False
+    inner = rest.args[0] if expr.op == "add" and rest.op == "neg" else rest if expr.op == "sub" else None
+    if not (isinstance(inner, E) and inner.op == "saturate"):
+        return False
+    return any(x.op == "cb" and x.args[0] == VIEW_BIND for x in dt.topo([inner]))
+
+
+def slice_of(expr):
+    """(declaration elements an expression reads, True if it reads a buffer)."""
+    elements, buffer = set(), False
+    for x in dt.topo([expr]) if isinstance(expr, E) else []:
+        if x.op == "in":
+            elements.add(x.args[0])
+        elif x.op == "tex" and x.args[0] == "bufferLoad":
+            buffer = True
+    return elements, buffer
+
+
+def graph_semantic(s, row, col, v, usage, frame, normals):
+    """Semantic of one vertex output, read from its formula graph (D3D11 programs): the same rules as the DXIL text
+    patterns in ps_input_semantics."""
+    if not isinstance(v, E):
+        return "Const:%r" % float(v)
+    if v.op == "in" and v.args[1] == 0:
+        u, k = (usage[v.args[0]] if v.args[0] < len(usage) else "SV_InstanceID"), v.args[2]
+        if u.startswith("Elem"):
+            return u.split(":")[0] + "." + str(k)
+        return ("ObjectPos." if u == "Pos" else u + ".") + "xyzw"[k]
+    if v in frame:
+        return frame[v]
+    if v in normals:
+        return normals[v]
+    if (s["VS"], row, col) in VERIFIED_OUTPUTS:
+        return VERIFIED_OUTPUTS[(s["VS"], row, col)]
+    if v.op == "cb" and is_num(v.args[1]):
+        consts = PARSED["p"]["Constants"][s["VSConstants"]]
+        try:
+            bind, _ = ap.external_cbuffer((DATA / "asm" / (s["VS"] + ".asm")).read_text(), consts)
+        except ValueError:
+            bind = None
+        hit = [e for e in consts["ExternalValues"] if e["Index"] - 1 - consts.get("ValueStart", 0) == v.args[1]]
+        if bind is not None and v.args[0] == bind and len(hit) == 1:
+            return "VSConst:%s.%s" % (hit[0]["Name"], "xyzw"[v.args[2]])
+    if col == 3 and view_space(s["VS"], row, col):
+        return view_space(s["VS"], row, col)
+    if graph_view_fade(v):
+        return "ViewFade"
+    elements, buffer = slice_of(v)
+    names = {usage[e] if e < len(usage) else "SV_InstanceID" for e in elements}
+    deltas = {e for e in elements if e < len(usage) and usage[e].endswith(":Half4")}
+    names = {"Delta" if n.endswith(":Half4") else n for n in names}
+    if col < 3 and v.op == "add":
+        # Final operation decides: Pos + deformation -> ObjectPos; rotated position + instance translation -> WorldPos.
+        for a, b in (v.args, v.args[::-1]):
+            if isinstance(a, E) and a.op == "in" and a.args[0] < len(usage) and usage[a.args[0]] == "Pos":
+                return "ObjectPos." + "xyzw"[col]
+            if isinstance(a, E) and a.op == "ch" and a.args[1] == 3 and a.args[0].args[0] == "bufferLoad" \
+                    and any(e < len(usage) and usage[e] == "Pos" for e in slice_of(b)[0]):
+                return "WorldPos." + "xyzw"[col]
+    if "Pos" in names and buffer and col < 3:
+        return "?WorldPos." + "xyzw"[col]  # tentative: skinning also reads buffers
+    if "Pos" in names and not buffer and names <= {"Pos", "Delta", "SV_InstanceID"} and col < 3:
+        ASSUMED.update({str(e): "Delta" for e in deltas})
+        return "?ObjectPos." + "xyzw"[col]
+    if names <= {"SV_InstanceID"} and buffer and v.op == "ch" and v.args[0].args[0] == "bufferLoad":
+        return "ObjectOrigin." + "xyzw"[col]
+    return "Computed"
 
 
 def ps_input_semantics(shader, ps, programs, layouts, frame_rows, layout=None):
@@ -244,6 +371,28 @@ def ps_input_semantics(shader, ps, programs, layouts, frame_rows, layout=None):
             continue
         usage = next(iter(usages))
         if layout is not None and usage != layout:
+            continue
+        if reader.d3d11():
+            outs = {(row, col): v for (sig, row, col), v in vs_outputs(s["VS"]).items() if sig == 1}
+            if all(not isinstance(v, E) for v in outs.values()):
+                continue  # no program output but constants
+            real += 1
+            frame = {}
+            if frame_rows:
+                r0 = min(frame_rows)
+                for k in range(3):
+                    for c, name in ((0, "WorldTangent"), (1, "WorldBitangent"), (2, "WorldNormal")):
+                        if isinstance(outs.get((r0 + k, c)), E):
+                            frame[outs[(r0 + k, c)]] = name + "." + "xyz"[k]
+            normals = graph_object_normal(frame)
+            for (row, col), v in outs.items():
+                if row in frame_rows and col < 3:
+                    continue
+                sem = graph_semantic(s, row, col, v, usage, frame, normals)
+                if sem.lstrip("?").startswith(("ObjectPos", "WorldPos")):
+                    ASSUMED["0"] = "Pos"
+                found[(row, col)].add(sem)
+            evidence.append({"VS": s["VS"], "Layout": list(usage)})
             continue
         defs, stores = vs_listing(s["VS"])
         if all(not v.startswith("%") for v in stores.values()):

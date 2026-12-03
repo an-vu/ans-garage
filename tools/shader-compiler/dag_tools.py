@@ -303,6 +303,34 @@ def simplify(roots, fixed_subst=None, fixed_leaves=None, keep=lambda node: False
     return list(zip(labels, values))
 
 
+def drop_unread(roots, candidate, n=6000, seeds=(5, 6, 7)):
+    """Replace by 0 every candidate node whose value reaches no output: with two unrelated sets of values in its place,
+    every output is the same in all samples (several seeds). D3D11 registers have no type, and a compiler reuses one
+    across branches (an integer on one path, a float on another); read back after the join, the path that never uses
+    it shows up as an integer's bits taken as a float."""
+    labels = [l for l, _ in roots]
+    values = [v for _, v in roots]
+    nodes = [x for x in topo(values) if candidate(x)]
+    unread = {}
+    for x in nodes:
+        same = True
+        for seed in seeds:
+            runs = []
+            for k in (0, 1):
+                noise = np.random.default_rng(1000 * seed + k).uniform(-1e3, 1e3, n)
+                val = evaluate(values, random_leaf_factory(n, np.random.default_rng(seed)), n, overrides={x: noise})
+                runs.append([np.asarray(_get(v, val, n), dtype=float) for v in values])
+            same = same and all(np.array_equal(a, b, equal_nan=True) for a, b in zip(*runs))
+            if not same:
+                break
+        if same:
+            unread[x] = 0.0
+    if not unread:
+        return roots
+    memo = {}
+    return list(zip(labels, [rebuild(v, unread, memo) for v in values]))
+
+
 def compare(roots_a, roots_b, n=20000, seed=99, fixed=None, continuous=True):
     """Max abs difference per output between two DAG versions over shared random leaves.
 

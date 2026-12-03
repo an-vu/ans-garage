@@ -2,6 +2,29 @@
 
 Older Frosty plugin history: `frosty/AnsGarage/CHANGELOG.md`.
 
+## 1.3.0
+
+NFS Heat, first version: a Heat car imports with its parts, part options, moving parts, stance, stock paint and materials built from Heat's own shaders. NFS Unbound works as before.
+
+- **Each export names its game** (`Game` in `manifest.json`, `materials.json`, `assembly.json` and every shared part's index, written by An's Garage for Frosty 1.3.0). The add-on takes the game's shader profiles and rules from it. Exports, shared parts and saved cars from before 1.3.0 name none: they are NFS Unbound, the only game then, and keep working.
+- **Two profile files:** `unbound_shader_profiles.json.gz` (unchanged, the old `shader_profiles.json.gz`) and `heat_shader_profiles.json.gz`, compiled from Heat's vehicle shader database (format 271, D3D11 programs): 212 of its 278 shaders, 667 entries (365 opaque, 302 glass) serving 739 vertex declarations. The other 66 have no program a surface can be read from (65) or failed to compile (1).
+- **A car's collection and its shader groups start with the game's name** ("Heat | ..."); a Heat and an Unbound car can share a scene.
+- **Shared parts are per game.** One shared parts folder holds both games' parts; the add-on finds each library by the game its index names. For Heat that is the shader textures (93 listed, 92 exported; the black default fails the exact-payload check as in Unbound).
+- **Heat's runtime values are read by their 32-bit handles** (Unbound: GUIDs): the stock paint colour and rim colours stay live, as in Unbound; the window tint (one number in Heat) is applied as the car has it.
+- **Heat's tires are fitted by Heat's own rule.** Its wheel shaders are Unbound's formula with one more case: a tire whose `g_facingParam.y` is not above 0 moves its other sidewall. Read in both games' vertex programs and checked numerically (`tools/shader-compiler/wheel_fit_check.py`); the brake size formula is the same in both.
+- **Not read for Heat yet, so not offered on a Heat car:** tires, rims, license plates and frames, liveries, paint finishes, dirt, dust and wet. Their rules were read in Unbound's shaders and data only; the car keeps its own tires, rims, plate and finish, and its section says so.
+- **Unchecked in Heat** (no frame capture of it yet; stated in each Heat car's report): the sizes the game feeds the wheel and brake formulas, which wheels count as right-side, the tire's sidewall size (Heat's tire items have no size thresholds: the size whose bead is nearest the rim is taken), the camera and clock registers of the view buffer, and the fog fade of glass (taken as no fog, as in Unbound).
+- **Heat's windows are dark by its own shader:** the window glass is at least two-thirds opaque before the tint (Unbound's is clear), so interiors barely show.
+- **Audi S5 Sportback (the test car both games have):** 122 parts, 650 of 686 material slots built, 126 of 128 visible ones. Not built: 30 grille slots (Heat's Max and High grilles are lit in one forward pass, with no surface formula to read), 4 slots whose shader permutations disagree (a tintable prop shader and one light lens), 2 hidden source wheels (their four mounted copies are built).
+- **Moving-part names are read whatever the letter case of the asset name** (Heat keeps capitals: the sliders were named `sharedvehiclerigpropertyinfo_hoodopen`).
+- **Fixed for both games:** an engine constant's effect on a glass formula was measured with the fog fade at random values instead of the value the material is built with; the constants read in the capture were listed under "per-wheel inputs" in a material's evidence.
+- **Shader compiler** (`tools/shader-compiler`), now for either game (`--game unbound|heat`, data in `<shader_data_dir>/<game>/`):
+  - `parse_database.py` reads the game's shader database resource (formats 293 and 271) into `parsed.json`; Unbound's output is byte-identical to the file used so far.
+  - `dxbc_eval.py` reads D3D11 assembly into the same formula graph as `dxil_eval.py`; `disassemble_dxbc.py` makes the assembly. `crosscheck.py` compiles nine test shaders to both bytecodes and compares the two readers' formulas: they agree exactly.
+  - `games.py` holds what differs between the games (database, bytecode, view buffer); `reader.py` picks the reader.
+  - Unbound's profiles are byte-identical to 1.2.2's.
+- **Tests:** all 22 Unbound tests pass on the unchanged test exports, and a new `heat` test (21 checks on the Heat S5: its own profiles, runtime values, wheel rule, known gaps only).
+
 ## 1.2.2
 
 The shader compiler (`tools/shader-compiler`) and the profiles it builds. Nothing changes in the sidebar.

@@ -110,7 +110,7 @@ namespace AnsGarage
             if (!withFrames) frames = (previous["Frames"] as JArray) ?? new JArray();
             run.SaveTextureIndex("License plate textures exported by An's Garage for Frosty; game data, keep private.",
                                  !(withPlates && withFrames));
-            var index = new JObject { { "Schema", 1 }, { "PluginVersion", new Manifest().PluginVersion },
+            var index = new JObject { { "Schema", 1 }, { "PluginVersion", new Manifest().PluginVersion }, { "Game", Core.Game },
                 { "Parameter", "Ext_T_LicensePlate_Diffuse" }, { "Plates", plates },
                 { "FrameParameters", new JObject { { "Diffuse", "Ext_T_Frame_Diffuse" }, { "Normal", "Ext_T_Frame_Normalmap" } } },
                 { "Frames", frames } };

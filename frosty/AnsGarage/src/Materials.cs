@@ -31,7 +31,7 @@ namespace AnsGarage
         public MaterialRun(string directory,string scope)
         {
             output=directory;
-            Document=new JObject {{"Schema", 1}, {"PluginVersion", Core.Version}, {"Scope", scope}, {"CreatedUtc", DateTime.UtcNow.ToString("o")}, {"Status", "in_progress"}, {"Meshes", meshRecords}, {"Nodes", nodeRecords}, {"Textures", textureRecords}, {"Issues", issues}, {"Policy", "Raw source graph and ordered override layers. No inferred channel packing, UV selection, shader reconstruction or positional material matching."}, {"FbxMaterialPolicy", "Existing FBX is unchanged. Section.MaterialId maps to mesh.Materials; FBX exporter emits section geometry but disables FBX materials."}, {"Limits", new JObject {{"Nodes", 20000}, {"Depth", 48}, {"CollectionItems", 100000}}}};
+            Document=new JObject {{"Schema", 1}, {"PluginVersion", Core.Version}, {"Game", Core.Game}, {"Scope", scope}, {"CreatedUtc", DateTime.UtcNow.ToString("o")}, {"Status", "in_progress"}, {"Meshes", meshRecords}, {"Nodes", nodeRecords}, {"Textures", textureRecords}, {"Issues", issues}, {"Policy", "Raw source graph and ordered override layers. No inferred channel packing, UV selection, shader reconstruction or positional material matching."}, {"FbxMaterialPolicy", "Existing FBX is unchanged. Section.MaterialId maps to mesh.Materials; FBX exporter emits section geometry but disables FBX materials."}, {"Limits", new JObject {{"Nodes", 20000}, {"Depth", 48}, {"CollectionItems", 100000}}}};
         }
         public void Issue(string path,Exception ex) { Issue(path,ex.GetType().Name+": "+ex.Message); }
         public void Issue(string path,string message) { issues.Add(new JObject {{"Path", path}, {"Message", message}}); }
@@ -276,7 +276,7 @@ namespace AnsGarage
                 foreach(var t in (JObject.Parse(File.ReadAllText(path))["Textures"] as JArray) ?? new JArray())
                     if(!known.Contains((string)t["ResourceId"])) records.Add(t);
             }
-            WriteJson(path,new JObject {{"Schema",1},{"PluginVersion",Core.Version},{"Scope","shader defaults"},
+            WriteJson(path,new JObject {{"Schema",1},{"PluginVersion",Core.Version},{"Game",Core.Game},{"Scope","shader defaults"},
                 {"Note",note},{"Textures",records},{"Issues",issues}});
         }
         public void Save(bool completed=false)

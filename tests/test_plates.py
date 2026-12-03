@@ -43,10 +43,10 @@ bpy.context.scene["ans_garage_shared_parts"] = str(library.parent)
 addon.import_manifest(str(export / "manifest.json"))
 root = next(c for c in bpy.context.scene.collection.children if c.get("unbound_assembly_path"))
 # The libraries sit side by side, as Frosty's Export shared parts... writes them: one shared folder finds them all.
-status = addon.library_status(str(library.parent))
+status = addon.library_status(str(library.parent), "unbound")
 bpy.context.scene["ans_garage_shared_parts"] = str(library.parent)
 check("Shared parts folder: tires, rims, plates and frames found by themselves",
-      all(found for _, found in status) and addon.library_folder(bpy.context, "plate") == str(library), status)
+      all(found for _, found in status) and addon.library_folder(bpy.context, "plate", "unbound") == str(library), status)
 slots = P.plate_slots(root)
 check("Car has license plate slots", len(slots) > 0, len(slots))
 

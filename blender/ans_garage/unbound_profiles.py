@@ -1,7 +1,7 @@
 """Compiled shader profiles: static-state G-buffer formulas translated into Blender nodes.
 
-shader_profiles.json.gz is produced offline from the game's own compiled pixel programs (v293
-vehicle shader database, DXC disassembly, symbolic evaluation). It contains formulas only, for every
+<game>_shader_profiles.json.gz is produced offline from the game's own compiled pixel programs (its vehicle
+shader database, disassembly, symbolic evaluation). It contains formulas only, for every
 shader and vertex declaration in the database (vehicle-agnostic, keyed by shader name hash). This module:
   1. matches a restored source material to a profile by exact shader identity,
   2. verifies every folded assumption against the actual material (parameters, bound textures),
@@ -14,23 +14,28 @@ import json
 import math
 from pathlib import Path
 
+from . import games
+
 ENGINE_ZERO_MAX_EFFECT = 0.1
-# Engine constants outside the shader database, read in a frame capture of the game (Lotus Evija, garage): the forward
-# pixel shaders' function-constant buffer b0, row 1.x (scales the metal reflection of glass, lenses and livery windows).
-ENGINE_VALUES = {"cb0[1].x": 1.0}
+# Engine constants outside the shader database, read in a frame capture of the game (NFS Unbound: Lotus Evija, garage):
+# the forward pixel shaders' function-constant buffer b0, row 1.x (scales the metal reflection of glass, lenses and
+# livery windows). None is read for NFS Heat yet.
+ENGINE_VALUES = {"unbound": {"cb0[1].x": 1.0}, "heat": {}}
 # Largest output difference tolerated between permutations of one vertex layout (light glass: see-through/reflection).
 PERMUTATION_MAX = 0.1
 PERMUTATION_GLASS_MAX = 0.12
 # Runtime view constants the compiler could not resolve (cb2[44].w: the camera exposure in the cs_lglass lenses) are
 # accepted only when the car's specialized outputs do not change at all across this range of values.
 VIEW_CONSTANT_RANGE = (1e-5, 1e-4, 1e-3, 0.01, 0.1, 0.5, 2.0, 10.0, 100.0)
-_PROFILES = None
+_PROFILES = {}
 # Runtime vehicle customization -> shader parameter, by parameter-key equality (see SHADER-FINDINGS).
 # RaceVehicleCustomizationComponentData key field -> (RaceVehicleItemData field or None, component fallback field).
-# The tints' keys drive Ext_Glass_Color (window glass), Ext_Headlight_Color and Ext_Taillight_Tint (light lenses).
+# NFS Unbound: the tints' keys drive Ext_Glass_Color (window glass), Ext_Headlight_Color and Ext_Taillight_Tint (light
+# lenses). NFS Heat: one window tint, a number (Ext_WindowTint.x).
 RUNTIME_PAINT = {"PaintFacingColorParameter": ("DefaultPaint", "DefaultPaint"),
                  "PaintMaterialParameter": ("Material", "DefaultMaterial"),
                  "WindowsTintParameter": ("WindowsTint", "DefaultWindowsTint"),
+                 "WindowTintParameter": ("WindowTint", "DefaultWindowTint"),
                  "HeadlightsTintParameter": (None, "DefaultHeadlightsTint"),
                  "TaillightsTintParameter": (None, "DefaultTaillightsTint")}
 OMITTED_REASON = "Output needs engine constants outside the shader database (e.g. exposure/day-night view constants); omitted"
@@ -41,13 +46,13 @@ UNSUPPORTED_OUTPUTS = {
 }
 
 
-def profiles():
-    global _PROFILES
-    if _PROFILES is None:
+def profiles(game):
+    """The game's compiled profiles ("unbound" or "heat")."""
+    if game not in _PROFILES:
         import gzip
-        packed = Path(__file__).with_name("shader_profiles.json.gz")
-        _PROFILES = json.loads(gzip.decompress(packed.read_bytes()).decode("utf-8"))
-    return _PROFILES
+        packed = Path(__file__).with_name(game + "_shader_profiles.json.gz")
+        _PROFILES[game] = json.loads(gzip.decompress(packed.read_bytes()).decode("utf-8"))
+    return _PROFILES[game]
 
 
 def canonical(value):
@@ -63,12 +68,23 @@ def shader_key(asset):
 
 
 def profile_for(state):
-    return profiles()["Profiles"].get(shader_key((state.get("Shader") or {}).get("Asset") or ""))
+    """The compiled profile of a restored source material (its state names the game it is from)."""
+    return profiles(games.of(state))["Profiles"].get(shader_key((state.get("Shader") or {}).get("Asset") or ""))
 
 
-def report_for(asset):
-    report = profiles().get("Report", {})
+def report_for(asset, game):
+    report = profiles(game).get("Report", {})
     return report.get(shader_key(asset)) or {}
+
+
+def parameter_key(parameter):
+    """A customization field's shader parameter key as the profiles spell it: NFS Unbound's GUID, or NFS Heat's 32-bit
+    handle in hex. None when the field isn't a shader parameter."""
+    if not isinstance(parameter, dict):
+        return None
+    if isinstance(parameter.get("Handle"), int):
+        return "%08x" % parameter["Handle"]
+    return (parameter.get("ShaderParameterHandle") or {}).get("Data")
 
 
 # ------------------------------------------------------------------ runtime vehicle inputs
@@ -77,6 +93,7 @@ def runtime_values(assembly_path):
     if not assembly_path or not Path(assembly_path).is_file():
         return {}, ["assembly.json not found; runtime paint unavailable"], None
     doc = json.loads(Path(assembly_path).read_text(encoding="utf-8-sig"))
+    live = LIVE_FIELDS[games.of(doc)]
     raws = [n.get("Raw", {}) for n in doc.get("Nodes", [])]
     comps = [r for r in raws if r.get("Type") == "RaceVehicleCustomizationComponentData"]
     items = [r for r in raws if r.get("Type") == "RaceVehicleItemData"]
@@ -84,24 +101,27 @@ def runtime_values(assembly_path):
     if len(comps) != 1:
         return {}, ["Expected one RaceVehicleCustomizationComponentData, found %d" % len(comps)], doc
     for field, (item_field, fallback) in RUNTIME_PAINT.items():
-        key = ((comps[0].get(field) or {}).get("ShaderParameterHandle") or {}).get("Data")
+        key = parameter_key(comps[0].get(field))
         if not key:
             continue
+        valued = lambda v: isinstance(v, (dict, int, float)) and not isinstance(v, bool)
         source = items[0].get(item_field) if item_field and len(items) == 1 else None
         origin = "RaceVehicleItemData.%s" % item_field
-        if not isinstance(source, dict):
+        if not valued(source):
             source = comps[0].get(fallback)
             origin = "RaceVehicleCustomizationComponentData." + fallback
             if item_field:
                 notes.append(field + ": no unique RaceVehicleItemData value; component default used")
-        if isinstance(source, dict):
-            out[key.casefold()] = {"Value": [float(source.get(c, 0.0)) for c in "xyz"], "Origin": origin, "Field": field}
+        if valued(source):
+            # A vector, or a single number (NFS Heat's window tint): the parameter's first component.
+            value = [float(source.get(c, 0.0)) for c in "xyz"] if isinstance(source, dict) else [float(source)]
+            out[key.casefold()] = {"Value": value, "Origin": origin, "Field": field, "Live": field in live}
     # Wheel customization: (Front|Rear)(Rim|Caliper)(Primary|Secondary)(Color|Material)Parameter keys take the
     # default item of that type and location (RimsItemData / CalipersItemData Primary/SecondaryPaint|Material).
     import re
     for field, value in comps[0].items():
         m = re.fullmatch(r"(Front|Rear)(Rim|Caliper)(Primary|Secondary)(Color|Material)Parameter", field)
-        key = ((value or {}).get("ShaderParameterHandle") or {}).get("Data") if isinstance(value, dict) else None
+        key = parameter_key(value)
         if not m or not key:
             continue
         kind = {"Rim": "RimsItemData", "Caliper": "CalipersItemData"}[m.group(2)]
@@ -113,7 +133,7 @@ def runtime_values(assembly_path):
             notes.append("%s: %d default %s at %s; not applied" % (field, len(items_here), kind, loc))
             continue
         v = items_here[0]["Raw"][item_field]
-        out[key.casefold()] = {"Value": [float(v.get(c, 0.0)) for c in "xyz"], "Field": field,
+        out[key.casefold()] = {"Value": [float(v.get(c, 0.0)) for c in "xyz"], "Field": field, "Live": field in live,
                                "Origin": "%s %s.%s" % (kind, items_here[0].get("Asset", "").rsplit("/", 1)[-1], item_field)}
     return out, notes, doc
 
@@ -1070,7 +1090,10 @@ def is_const(v, value=None):
 RIM_COLOR_FIELDS = tuple("%sRim%sColorParameter" % (axle, layer) for axle in ("Front", "Rear") for layer in ("Primary", "Secondary"))
 TINT_FIELDS = (("WindowsTintParameter", "Window tint"), ("HeadlightsTintParameter", "Headlight tint"),
                ("TaillightsTintParameter", "Taillight tint"))
-LIVE_FIELDS = ("PaintFacingColorParameter", "PaintMaterialParameter") + RIM_COLOR_FIELDS + tuple(f for f, _ in TINT_FIELDS)
+# NFS Heat: the paint and rim colours. Its paint material stays as the car has it (the finish tables below are
+# NFS Unbound's; Heat's paint shader reads the material another way, not decoded yet), and so does its window tint.
+LIVE_FIELDS = {"unbound": ("PaintFacingColorParameter", "PaintMaterialParameter") + RIM_COLOR_FIELDS + tuple(f for f, _ in TINT_FIELDS),
+               "heat": ("PaintFacingColorParameter",) + RIM_COLOR_FIELDS}
 # Paint finish (Ext_Carpaint_Material): x = finish type floor(16x), 0-13; types 3-13 sample layer (type - 3) of
 # paintnormalarray. z = gloss level floor(16z): 0 clear coat smoothness 1.0, 1 coat 0.70, 2 and above no clear coat
 # (measured on cs_pbr_carpaint_max), the garage's Gloss / Satin / Matte. y is left as the car has it. The game's
@@ -1102,7 +1125,7 @@ def live_fields(entry, runtime):
     """External parameters of an entry that the car's runtime customization keeps live, with their customization field
     (e.g. PaintFacingColorParameter)."""
     return {e["Name"]: runtime[e["Key"].casefold()]["Field"] for e in entry["Externals"]
-            if runtime.get(e["Key"].casefold(), {}).get("Field") in LIVE_FIELDS}
+            if runtime.get(e["Key"].casefold(), {}).get("Live")}
 
 
 def car_key(folder):
@@ -1166,6 +1189,8 @@ def live_group(name, value, scope, field=""):
 #     0.139 grey, linear), and the lenses get the same so lens and body dirt match.
 #   WaterCycle.x: rain cycle phase, 0-2. Every shader turns it into the same wet ramp: 0 up to phase 0.6, 1 from 0.7 to
 #     1.2, then drying. The Wet slider follows the rising edge (phase 0.6 + 0.1 x wet; 0 when dry).
+# All of it read in NFS Unbound's shaders; NFS Heat's use other ramps (not read yet), so its cars stay clean and dry.
+CONDITION_GAMES = ("unbound",)
 CONDITIONS = {"Ext_DirtColor_Amt": ("Dirt", "ans_garage_dirt", 0.033104799687862396),
               "Ext_DustColor_Amt": ("Dust", "ans_garage_dust", 0.1389549970626831),
               "WaterCycle": ("Wet", "ans_garage_wet", None)}
@@ -1428,7 +1453,8 @@ def plan(profile, state, runtime, live_fields, images, root, input_consts=None, 
     sources, bind_issues = check_bindings(profile, state, root, images)
     issues += bind_issues
     tex_consts, tex_notes = texture_constants(profile, sources, images)
-    spec, outs, input_consts, used, unsupported, engine, view = checked(profile, values, live, input_consts, rename, tex_consts)
+    spec, outs, input_consts, used, unsupported, engine, view = checked(profile, values, live, input_consts, rename, tex_consts,
+                                                                        ENGINE_VALUES[games.of(state)])
     outs, input_consts = dict(outs), dict(input_consts)  # shared by every slot with the same formulas
     used_slots = {spec.nodes[i]["slot"] for i in used if spec.nodes[i]["op"] == "tex"}
     image_map, image_issues = {}, {}
@@ -1451,22 +1477,22 @@ def plan(profile, state, runtime, live_fields, images, root, input_consts=None, 
 _CHECKED = {}
 
 
-def checked(profile, values, live, input_consts, rename, tex_consts):
+def checked(profile, values, live, input_consts, rename, tex_consts, engine_values):
     """Specialized formulas and the checks that depend only on them (engine constants, view constants): (spec, outs,
     input constants, used nodes, unsupported reason, engine note, view note). Shared between slots whose formulas are
     identical (many materials differ only in name), like specialize()."""
     spec, outs = specialize(profile, values, live, input_consts, rename, tex_consts)
     if id(spec) not in _CHECKED:
-        _CHECKED[id(spec)] = _check(profile, values, live, dict(input_consts), rename, tex_consts, spec, outs)
+        _CHECKED[id(spec)] = _check(profile, values, live, dict(input_consts), rename, tex_consts, spec, outs, engine_values)
     return _CHECKED[id(spec)]
 
 
-def _check(profile, values, live, input_consts, rename, tex_consts, spec, outs):
+def _check(profile, values, live, input_consts, rename, tex_consts, spec, outs, engine_values):
     connected = {k: outs[k] for k in CONNECTED_OUTPUTS + ("Emissive",) if k in outs}
     used = reachable(spec, [x for v in connected.values() for x in (v if isinstance(v, list) else [v])])
     names = {spec.nodes[i].get("name", "") for i in used if spec.nodes[i]["op"] in ("input", "view")}
     unsupported, engine = None, None
-    known = {n: ENGINE_VALUES[n[7:]] for n in names if n.startswith("Engine:") and n[7:] in ENGINE_VALUES}
+    known = {n: engine_values[n[7:]] for n in names if n.startswith("Engine:") and n[7:] in engine_values}
     if known:
         input_consts.update(known)
         spec, outs = specialize(profile, values, live, input_consts, rename, tex_consts)
@@ -1480,7 +1506,8 @@ def _check(profile, values, live, input_consts, rename, tex_consts, spec, outs):
         import numpy as np
         consts = sorted(n for n in names if n.startswith("Engine:"))
         keys = [k for k in CONNECTED_OUTPUTS if k in outs]
-        effect, case = 0.0, condition_leaves(live)
+        # Measured in the state that is built: the view fade is 1 there (see Builder.input).
+        effect, case = 0.0, {**condition_leaves(live), "ViewFade": 1.0}
         base = evaluate_spec(spec, {k: outs[k] for k in keys}, fixed={**case, **{c: 0.0 for c in consts}})
         for value in (0.25, 1.0, 4.0):
             other = evaluate_spec(spec, {k: outs[k] for k in keys}, fixed={**case, **{c: value for c in consts}})

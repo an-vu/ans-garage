@@ -48,7 +48,7 @@ namespace AnsGarage
         public static JObject Export(string output, FrostyTaskWindow task)
         {
             Directory.CreateDirectory(output);
-            var index = new JObject { { "Schema", 1 }, { "PluginVersion", new Manifest().PluginVersion } };
+            var index = new JObject { { "Schema", 1 }, { "PluginVersion", new Manifest().PluginVersion }, { "Game", Core.Game } };
             // 1. Blueprint GUID (what rim items reference) -> mesh asset, for every wheel blueprint (customizable or plain object).
             task.Update("Indexing wheel meshes");
             var blueprints = new JObject();

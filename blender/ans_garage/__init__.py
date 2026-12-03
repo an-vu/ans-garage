@@ -4,7 +4,7 @@ Imports the manifest's exported FBX files without recentering or applying transf
 Source slots are restored, then surfaces are built from compiled source-shader profiles
 (static state) before vehicle assembly. Shaders without a resolved profile stay unconnected and are reported.
 """
-bl_info = {"name": "An's Garage for Blender", "author": "An Vu", "version": (1, 2, 2), "blender": (4, 1, 0),
+bl_info = {"name": "An's Garage for Blender", "author": "An Vu", "version": (1, 3, 0), "blender": (4, 1, 0),
            "location": "File > Import > An's Garage vehicle; 3D View > Sidebar > An's Garage",
            "description": "Import NFS Unbound vehicles exported with An's Garage for Frosty",
            "category": "Import-Export"}
@@ -146,15 +146,22 @@ def visible_surfaces(root, ttl=2.0):
 
 
 LIBRARY_FILES = {"tire": "tires.json", "rim": "rims.json", "plate": "plates.json", "shader": "textures.json"}
-# Other folders have a textures.json too (inside the plate library): shader textures are only taken from these.
-SHADER_FOLDERS = ("AnsGarage_ShaderTextures", "shader-defaults")
+# The shared parts read for each game. NFS Heat: its shader textures; its tires, rims and plates aren't read yet (the
+# fitting and plate rules were read in NFS Unbound's shaders and data only).
+LIBRARY_KINDS = {"unbound": ("shader", "tire", "rim", "plate"), "heat": ("shader",)}
 _SHARED_SCAN = {}
 
 
+def is_shader_folder(folder):
+    """Other folders have a textures.json too (inside the plate library): shader textures are only taken from Frosty's
+    AnsGarage_<Game>_ShaderTextures (or a folder named shader-defaults, as the headless exporter's users name it)."""
+    return folder.name.endswith("_ShaderTextures") or folder.name == "shader-defaults"
+
+
 def shared_parts(folder, reload=False):
-    """{kind: library folder} found in a shared parts folder: the folder itself or one of its subfolders (Frosty's
-    Export shared parts... writes AnsGarage_ShaderTextures, AnsGarage_TireLibrary, AnsGarage_RimLibrary and
-    AnsGarage_PlateLibrary there).
+    """{game: {kind: library folder}} found in a shared parts folder: the folder itself or one of its subfolders
+    (Frosty's Export shared parts... writes AnsGarage_<Game>_ShaderTextures, _TireLibrary, _RimLibrary and
+    _PlateLibrary there). Each library's index names its game.
     Looked up again after a few seconds, so a library exported meanwhile shows up."""
     import bpy
     cached = _SHARED_SCAN.get(folder)
@@ -168,9 +175,16 @@ def shared_parts(folder, reload=False):
     except OSError:
         candidates = []
     for kind, name in LIBRARY_FILES.items():
-        hit = next((d for d in candidates if (d / name).is_file() and (kind != "shader" or d.name in SHADER_FOLDERS)), None)
-        if hit is not None:
-            found[kind] = str(hit)
+        for d in candidates:
+            if not (d / name).is_file() or (kind == "shader" and not is_shader_folder(d)):
+                continue
+            index = library_index(kind, str(d))
+            if not isinstance(index, dict):
+                continue
+            from . import games
+            game = games.of(index)
+            if kind in LIBRARY_KINDS[game]:
+                found.setdefault(game, {}).setdefault(kind, str(d))
     _SHARED_SCAN[folder] = (time.time(), found)
     return found
 
@@ -213,35 +227,49 @@ def _restore_shared_parts():
     return None
 
 
-def library_folder(context, kind):
-    """A library's folder, found in the shared parts folder (add-on preference, else the scene's, else the remembered
-    one); "" if none."""
+def library_folder(context, kind, game):
+    """A game's library folder, found in the shared parts folder (add-on preference, else the scene's, else the
+    remembered one); "" if none."""
     addon = context.preferences.addons.get(__name__)
     prefs = getattr(addon, "preferences", None) if addon else None
     for shared in (getattr(prefs, "shared_parts", ""), context.scene.get("ans_garage_shared_parts", ""),
                    remembered_shared_parts()):
-        if shared and kind in shared_parts(shared):
-            return shared_parts(shared)[kind]
+        if shared and kind in shared_parts(shared).get(game, {}):
+            return shared_parts(shared)[game][kind]
     return ""
 
 
-def library_status(folder):
-    """Rows (label, count text or None when missing) of the libraries found in a shared parts folder."""
-    found = shared_parts(folder)
+def car_game(root):
+    """The game an assembled car (its collection) is from; None without a car."""
+    from . import games
+    return games.of(root) if root is not None else None
+
+
+def library_status(folder, game):
+    """Rows (label, count text or None when missing) of a game's libraries found in a shared parts folder."""
+    found = shared_parts(folder).get(game, {})
     index = {kind: library_index(kind, found[kind]) if kind in found else None for kind in LIBRARY_FILES}
     count = lambda kind, key, unit: ("%d %s" % (len(index[kind][key]), unit)) if index[kind] and index[kind].get(key) else None
-    return [("Shader textures", count("shader", "Textures", "textures")), ("Tires", count("tire", "Tires", "tires")),
-            ("Rims", count("rim", "Rims", "rims")), ("License plates", count("plate", "Plates", "plates")),
-            ("Plate frames", count("plate", "Frames", "frames"))]
+    rows = [("shader", "Shader textures", count("shader", "Textures", "textures")), ("tire", "Tires", count("tire", "Tires", "tires")),
+            ("rim", "Rims", count("rim", "Rims", "rims")), ("plate", "License plates", count("plate", "Plates", "plates")),
+            ("plate", "Plate frames", count("plate", "Frames", "frames"))]
+    return [(label, found) for kind, label, found in rows if kind in LIBRARY_KINDS[game]]
 
 
 def draw_library_status(layout, folder):
-    """The checklist of shared parts found in `folder`."""
-    rows = library_status(folder)
-    col = layout.column(align=True)
-    for label, found in rows:
-        col.label(text="%s: %s" % (label, found or "not found"), icon="CHECKMARK" if found else "X")
-    if not all(found for _, found in rows):
+    """The checklist of shared parts found in `folder`: NFS Unbound's, and NFS Heat's when the folder has any."""
+    from . import games
+    here = shared_parts(folder)
+    complete = True
+    for game in [g for g in games.TITLES if g == "unbound" or g in here]:
+        rows = library_status(folder, game)
+        col = layout.column(align=True)
+        if len(here) > 1 or game != "unbound":
+            col.label(text=games.TITLES[game])
+        for label, found in rows:
+            col.label(text="%s: %s" % (label, found or "not found"), icon="CHECKMARK" if found else "X")
+        complete = complete and all(found for _, found in rows)
+    if not complete:
         layout.label(text="Missing ones: Frosty > Tools > An's Garage > Export shared parts...", icon="INFO")
 
 
@@ -263,8 +291,9 @@ def library_index(kind, folder):
     return _LIBRARY_INDEX[(kind, folder)][1]
 
 
-def plate_library(context):
-    return library_folder(context, "plate")
+def plate_library(context, root):
+    """The plate library for a car (its collection)."""
+    return library_folder(context, "plate", car_game(root))
 
 
 def plate_index(folder):
@@ -333,7 +362,7 @@ class CarReport:
 
     def assembly(self, root):
         """Issues and unused source parts from the assembly, then the standing notes on the method."""
-        notes = assembly_module().STANDING_NOTES
+        notes = assembly_module().standing_notes(car_game(root))
         lines = [l for l in json.loads(root.get("diagnostics_json") or "[]") if l not in notes]
         unused = [l.split(": ", 1)[-1].rsplit("/", 1)[-1].removesuffix("_mesh")
                   for l in lines if l.startswith("No selected blueprint/item placement")]
@@ -375,8 +404,9 @@ def add_moving_parts(root, report=None):
     return lines
 
 
-def tire_library(context):
-    return library_folder(context, "tire")
+def tire_library(context, root):
+    """The tire library for a car (its collection)."""
+    return library_folder(context, "tire", car_game(root))
 
 
 def tire_index(folder):
@@ -419,7 +449,9 @@ def library_collection(name, key, folder):
 def finish_library(lib):
     """After filling a library collection: drop the emptied import collections and exclude the library from the view."""
     import bpy
-    for col in [c for c in bpy.data.collections if c.name.startswith("Unbound | ") and not c.all_objects]:
+    from . import games
+    prefixes = tuple(label + " | " for label in games.LABELS.values())
+    for col in [c for c in bpy.data.collections if c.name.startswith(prefixes) and not c.all_objects]:
         for parent in [p for p in bpy.data.collections if col.name in p.children] + [bpy.context.scene.collection]:
             if col.name in parent.children:
                 parent.children.unlink(col)
@@ -527,6 +559,8 @@ def import_steps(filepath, assemble=True, materials=True, write_report=True):
     import bpy
     path = Path(filepath).resolve()
     manifest = json.loads(path.read_text(encoding="utf-8-sig"))
+    from . import games
+    game = games.of(manifest)
     # Every part remembers the export it came from: the key of its car's runtime controls, kept if the folder moves.
     scope = surfaces_module().profiles_module().car_key(path.parent)
     records = list(exported_records(manifest))
@@ -538,7 +572,7 @@ def import_steps(filepath, assemble=True, materials=True, write_report=True):
         parent.children.link(result)
         return result
 
-    root = collection("Unbound | " + manifest.get("Scope", "batch"), bpy.context.scene.collection)
+    root = collection(games.LABELS[game] + " | " + manifest.get("Scope", "batch"), bpy.context.scene.collection)
     root["manifest"] = str(path)
     root["transform_policy"] = manifest.get("TransformPolicy", "")
     parts = collection("Parts", root)
@@ -611,8 +645,9 @@ def import_steps(filepath, assemble=True, materials=True, write_report=True):
     report = CarReport(vehicle_label(str(path)))
     report.add("Import", "%d of %d meshes imported from %s" % (count, len(records), path.parent.name),
                *["  " + f for f in failures])
-    if materials and not library_folder(bpy.context, "shader"):
-        report.add("Import", "No shared parts folder set: most materials need its shader textures (set it, then reimport)")
+    if materials and not library_folder(bpy.context, "shader", game):
+        report.add("Import", "No shared parts folder with %s's shader textures set: most materials need them (set it, "
+                             "then reimport)" % games.TITLES[game])
     if materials and path.with_name("materials.json").is_file():
         try:
             material_report = yield from _scaled(materials_module().reconstruct_steps(path, imported_objects),
@@ -625,7 +660,8 @@ def import_steps(filepath, assemble=True, materials=True, write_report=True):
             surface_report = yield from _scaled(surfaces_module().surface_steps(imported_objects, path),
                                                 "Building materials", 25.0, 75.0)
             report.materials(surface_report)
-            surfaces_module().profiles_module().condition_sliders(bpy.context.scene)
+            if game in surfaces_module().profiles_module().CONDITION_GAMES:
+                surfaces_module().profiles_module().condition_sliders(bpy.context.scene)
         except Exception as exc:
             failures.append("Materials: " + str(exc))
             report.add("Materials", "Not built: " + str(exc))
@@ -654,13 +690,15 @@ def import_steps(filepath, assemble=True, materials=True, write_report=True):
                                                     "Building per-wheel materials", 80.0, 100.0)
                 report.materials(surface_report)
                 # The plate the game shows (Lakeshore, no frame, "NFS" on every car checked), not the mesh's placeholder.
-                folder = plate_library(bpy.context)
+                folder = plate_library(bpy.context, root)
                 if folder and plate_index(folder):
                     try:
                         yield "License plate", 99.0, 0, 1
-                        report.add("License plate", plates_module().apply_game_stock(root, folder, default_plate_frame()))
+                        report.add("License plate", plates_module().apply_game_stock(root, folder, default_plate_frame(root)))
                     except Exception as exc:
                         report.add("License plate", "Kept the car's placeholder: %s" % exc)
+                elif "plate" not in LIBRARY_KINDS[game]:
+                    report.add("License plate", "The car's placeholder: %s's plates aren't read yet" % games.TITLES[game])
                 else:
                     report.add("License plate", "The car's placeholder: no shared parts folder set at import")
             report.assembly(root)
@@ -671,13 +709,13 @@ def import_steps(filepath, assemble=True, materials=True, write_report=True):
     return count, failures
 
 
-def default_plate_frame():
-    """The plate frame new imports get (add-on preference): "Stock" (as the game) unless set and the plate library has
-    frames."""
+def default_plate_frame(root):
+    """The plate frame a newly imported car gets (add-on preference): "Stock" (as the game) unless set and the plate
+    library has frames."""
     import bpy
     addon = bpy.context.preferences.addons.get(__name__)
     key = getattr(getattr(addon, "preferences", None), "plate_frame", "Stock") if addon else "Stock"
-    folder = plate_library(bpy.context)
+    folder = plate_library(bpy.context, root)
     index = plate_index(folder) if folder else None
     return key if index and any(f["Key"] == key for f in index.get("Frames", [])) else "Stock"
 
@@ -728,10 +766,17 @@ def car_notes(context, root):
         found += ["%d source part%s not used by any option" % (unused, "" if unused == 1 else "s")] if unused else []
         notes.append(("assembly:%d:%d" % (issues, unused), "INFO",
                       "%s (listed in the An's Garage report in the Text Editor)" % " and ".join(found)))
-    if not any(library_folder(context, kind) for kind in LIBRARY_FILES):
+    game = car_game(root)
+    if game != "unbound":
+        from . import games
+        notes.append(("game-parts", "INFO", "%s: tires, rims, license plates, liveries, paint finishes and dirt aren't read "
+                      "yet (the car keeps its own)" % games.TITLES[game]))
+    if not any(library_folder(context, kind, game) for kind in LIBRARY_KINDS[game]):
         notes.append(("shared-parts", "INFO", "No shared parts folder yet: the shader textures, tires, rims, plates and "
-                      "frames come from it (Set folder…, under Wheels or License plate)"))
-    if not liveries_module().load_index(root):
+                      "frames come from it (Set folder…, under Wheels or License plate)" if game == "unbound" else
+                      "No shared parts folder with this game's shader textures yet (the add-on's preferences: Shared "
+                      "parts folder)"))
+    if game == "unbound" and not liveries_module().load_index(root):
         notes.append(("liveries", "INFO", "No liveries exported with this car (Frosty: Tools > An's Garage > Add liveries "
                       "to an existing export…)"))
     hidden = set(json.loads(root.get("ans_garage_hidden_notes") or "[]"))
@@ -847,7 +892,7 @@ def register():
         folder_checked: BoolProperty(options={"HIDDEN", "SKIP_SAVE"})
 
         def invoke(self, context, event):
-            if not self.folder_checked and not library_folder(context, "shader"):
+            if not self.folder_checked and not any(library_folder(context, "shader", game) for game in LIBRARY_KINDS):
                 # No shared parts folder: ask first (most materials need its shader textures), then pick the car.
                 self.asked = True
                 return context.window_manager.invoke_confirm(
@@ -976,7 +1021,10 @@ def register():
             addon = context.preferences.addons.get(__name__)
             if addon and getattr(addon, "preferences", None) is not None:
                 addon.preferences.shared_parts = self.directory
-            self.report({"INFO"}, "Found: " + ", ".join(label for label, ok in library_status(self.directory) if ok))
+            from . import games
+            self.report({"INFO"}, "Found: " + "; ".join(
+                games.TITLES[game] + ": " + ", ".join(label for label, ok in library_status(self.directory, game) if ok)
+                for game in games.TITLES if game in found))
             return {"FINISHED"}
 
     class OBJECT_OT_ans_garage_tire(bpy.types.Operator):
@@ -989,7 +1037,7 @@ def register():
 
         def execute(self, context):
             root = bpy.data.collections.get(self.root)
-            folder = tire_library(context)
+            folder = tire_library(context, root)
             if root is None or (self.tire != "Stock" and not folder):
                 self.report({"ERROR"}, "Set the shared parts folder first (the tire library is in it)")
                 return {"CANCELLED"}
@@ -1003,7 +1051,8 @@ def register():
             return {"FINISHED"}
 
     def rim_items(self, context):
-        index = library_index("rim", library_folder(context, "rim")) if context else None
+        folder = library_folder(context, "rim", car_game(bpy.data.collections.get(self.root))) if context else ""
+        index = library_index("rim", folder) if folder else None
         items = [("Stock", "Stock (car's own wheels)", "The car's own factory wheel set")]
         for name in rims_module().rim_names(index) if index else []:
             brand = next(r["Brand"] for r in index["Rims"] if r["Name"] == name)
@@ -1031,7 +1080,7 @@ def register():
 
         def execute(self, context):
             root = bpy.data.collections.get(self.root)
-            folder = library_folder(context, "rim")
+            folder = library_folder(context, "rim", car_game(root))
             if root is None or (self.rim != "Stock" and not folder):
                 self.report({"ERROR"}, "Set the shared parts folder first (the rim library is in it)")
                 return {"CANCELLED"}
@@ -1059,7 +1108,8 @@ def register():
             return {"FINISHED"}
 
     def plate_items(self, context):
-        index = plate_index(plate_library(context)) if context else None
+        folder = plate_library(context, bpy.data.collections.get(self.root)) if context else ""
+        index = plate_index(folder) if folder else None
         items = [("Stock", "Stock (as the game)", "The plate the game shows on this car (Lakeshore on every car checked)")]
         for p in (index or {}).get("Plates", []):
             items.append((p["Key"], p["Label"], p["Group"]))
@@ -1084,7 +1134,7 @@ def register():
 
         def execute(self, context):
             root = bpy.data.collections.get(self.root)
-            folder = plate_library(context)
+            folder = plate_library(context, root)
             if root is None or (self.plate != "Stock" and not folder):
                 self.report({"ERROR"}, "Set the shared parts folder first (the license plate library is in it)")
                 return {"CANCELLED"}
@@ -1099,7 +1149,8 @@ def register():
     _FRAME_ITEMS = []
 
     def frame_items(self, context):
-        index = plate_index(plate_library(context)) if context else None
+        folder = plate_library(context, bpy.data.collections.get(self.root)) if context else ""
+        index = plate_index(folder) if folder else None
         items = [("Stock", "Stock (as the game)", "The frame the game shows on this car (none on every car checked)")]
         for f in (index or {}).get("Frames", []):
             items.append((f["Key"], f["Label"], f["Group"]))
@@ -1124,7 +1175,7 @@ def register():
 
         def execute(self, context):
             root = bpy.data.collections.get(self.root)
-            folder = plate_library(context)
+            folder = plate_library(context, root)
             if root is None or (self.frame != "Stock" and not folder):
                 self.report({"ERROR"}, "Set the shared parts folder first (the license plate library is in it)")
                 return {"CANCELLED"}
@@ -1215,7 +1266,7 @@ def register():
 
         def draw(self, context):
             root = getattr(context, "ans_garage_root", None)
-            folder = tire_library(context)
+            folder = tire_library(context, root)
             index = tire_index(folder) if folder else None
             if root is None:
                 return
@@ -1644,10 +1695,11 @@ def register():
                     part_row(wheels, group, "Factory rims")
                 self.draw_wheels(context, root, wheels)
 
-            header, plates = section(car, root, "plate")
-            header.label(text="License plate")
-            if plates:
-                self.draw_plate(context, root, plates)
+            if "plate" in LIBRARY_KINDS.get(car_game(root), ()):
+                header, plates = section(car, root, "plate")
+                header.label(text="License plate")
+                if plates:
+                    self.draw_plate(context, root, plates)
 
             stance = stance_module().controls(root)
             if stance is not None:
@@ -1683,7 +1735,7 @@ def register():
                 else:
                     wrapped(materials, context, "Select a part of the car to see its material.")
 
-            if built:
+            if built and car_game(root) in surfaces_module().profiles_module().CONDITION_GAMES:
                 on = bool(context.scene.get("ans_garage_conditions"))
                 header, conditions = section(car, root, "conditions")
                 op = header.operator("object.ans_garage_conditions", text="", emboss=False,
@@ -1751,7 +1803,11 @@ def register():
 
         def draw_wheels(self, context, root, layout):
             current = json.loads(root.get("ans_garage_tire_json") or '{"Name": "Stock", "Lettering": "Plain"}')
-            if tire_index(tire_library(context)) if tire_library(context) else None:
+            # Tire and rim swaps: only for the games whose libraries are read.
+            kinds = LIBRARY_KINDS.get(car_game(root), ())
+            if "tire" not in kinds:
+                pass
+            elif tire_index(tire_library(context, root)) if tire_library(context, root) else None:
                 menu_field(layout, "Tires", "ANS_GARAGE_MT_tire",
                            "Stock (car's own)" if current["Name"] == "Stock" else current["Name"], root)
                 if current["Name"] != "Stock":
@@ -1762,7 +1818,9 @@ def register():
             else:
                 field(layout, "Tires").operator("wm.ans_garage_shared_parts", text="Set folder…", icon="FILE_FOLDER")
             now = rims_module().current_rims(root)
-            if library_index("rim", library_folder(context, "rim")) is not None:
+            if "rim" not in kinds:
+                pass
+            elif library_index("rim", library_folder(context, "rim", car_game(root))) is not None:
                 for axle in ("Front", "Rear"):
                     row = field(layout, axle + " rims")
                     op = row.operator("object.ans_garage_rim", text="Stock (factory)" if now[axle] == "Stock" else now[axle], icon="VIEWZOOM")
@@ -1786,7 +1844,7 @@ def register():
                     field(colors, "").operator("object.ans_garage_rim_paint_stock", text="Stock rim colors").root = root.name
 
         def draw_plate(self, context, root, layout):
-            folder = plate_library(context)
+            folder = plate_library(context, root)
             index = plate_index(folder) if folder else None
             current = root.get("ans_garage_plate", "Stock")
             if index is not None:

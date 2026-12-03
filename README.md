@@ -1,6 +1,6 @@
 # An's Garage
 
-NFS Unbound vehicles in Blender: any car, the game's own part names, and materials compiled from the game's shaders. NFS Heat and Hot Pursuit Remastered are planned.
+NFS Unbound vehicles in Blender: any car, the game's own part names, and materials compiled from the game's shaders. NFS Heat cars import too (first version: see `CHANGELOG.md`, 1.3.0, for what is and isn't read yet). Hot Pursuit Remastered is planned.
 
 Two parts, always the same version:
 
@@ -13,7 +13,7 @@ Two parts, always the same version:
 |---|---|
 | `blender/ans_garage/` | An's Garage for Blender (Blender 4.1+, tested on 5.2.3): import, assembly, part switching, materials |
 | `frosty/AnsGarage/` | An's Garage for Frosty: exports a vehicle (geometry, materials, assembly, names) |
-| `tools/shader-compiler/` | Builds `shader_profiles.json.gz` from the game's vehicle shader database |
+| `tools/shader-compiler/` | Builds `<game>_shader_profiles.json.gz` from a game's vehicle shader database |
 | `tools/headless/` | Runs the exporter without opening Frosty |
 | `tools/package_release.py` | Builds the install ZIPs into the release folder |
 | `tests/` | Blender test suite (`run_all.py`) |
@@ -35,15 +35,16 @@ No game data is stored here: no textures, meshes, shader bytecode or disassembly
 ```powershell
 copy settings.example.json ..\settings.json                       # then edit the paths
 powershell -File frosty\AnsGarage\build.ps1                       # Frosty plugin -> bin\
-powershell -File tools\headless\export.ps1 export <vehicle folder> <out dir> [blueprint]
-python -I tools\shader-compiler\compile_all.py <shader_data_dir>\profiles-agnostic.json --jobs 12
-python -I tools\package_release.py --profiles <shader_data_dir>\profiles-agnostic.json
+powershell -File tools\headless\export.ps1 export <vehicle folder> <out dir> [blueprint] [-Game heat]
+python -I tools\shader-compiler\compile_all.py <shader_data_dir>\unbound\profiles-agnostic.json --game unbound --jobs 12
+python -I tools\package_release.py --profiles unbound <shader_data_dir>\unbound\profiles-agnostic.json
 python -I tests\run_all.py                                        # every test, 12 at a time; unchanged ones skipped
 python -I tests\run_all.py quick                                  # nodes + Murciélago only
 python -I tests\run_all.py full                                   # re-run everything (before a release)
 ```
 
-- **Shader compiler input:** `<shader_data_dir>`, made locally from the installed game: `parsed.json`, the program tables, `asm/` (DXC disassembly) and `shader-defaults/`.
-- **Re-packing profiles:** only needed when the compiler changes. The committed `shader_profiles.json.gz` is that compiler's output.
+- **Games:** `unbound` (default) or `heat`; the game folders are the settings `unbound_game_dir` and `heat_game_dir`.
+- **Shader compiler input:** `<shader_data_dir>/<game>/`, made locally from the installed game: `parsed.json`, the program tables, `asm/` (disassembly) and `shader-defaults/`. `docs/development-notes.md` (§2) lists the steps.
+- **Re-packing profiles:** only needed when the compiler changes. The committed `<game>_shader_profiles.json.gz` files are that compiler's output.
 
 See `docs/development-notes.md` for how the pipeline works and what is still open.
