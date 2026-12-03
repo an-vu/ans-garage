@@ -23,7 +23,9 @@ P = addon.surfaces_module().profiles_module()
 checks = []
 # What Heat's shaders leave unbuilt for now, by reason (see docs/development-notes.md, NFS Heat). Anything else fails.
 # The factory wheels' hidden source parts aren't on a wheel (their four mounted copies are built).
-KNOWN_GAPS = ("No G-buffer or dual-source program", "Permutations disagree for this vertex layout",
+# The one permutation tie left is a hidden prop mesh (SH_MeshP_Tintable: two programs that differ in smoothness);
+# a tie on a light lens (transmittance) fails.
+KNOWN_GAPS = ("No G-buffer or dual-source program", "Permutations disagree for this vertex layout (Smoothness)",
               "Not mounted on an assembled wheel")
 
 

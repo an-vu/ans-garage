@@ -2,6 +2,19 @@
 
 Older Frosty plugin history: `frosty/AnsGarage/CHANGELOG.md`.
 
+## 1.3.1
+
+NFS Heat light lenses, found by importing the other five cars both games have. NFS Unbound is unchanged.
+
+- **Light lenses of NFS Heat cars are built.** Heat has two full versions of each lens program: the same formulas, but one also reads five engine 3D textures and so finds its own textures ten slots higher. The add-on compared the two by slot number, took the same texture for two different ones and refused the slot ("Permutations disagree"). It now compares by the texture each slot holds (`unbound_profiles.texture_numbers`). The main headlight covers of the Ford GT and the BMW M3 E46 were among those slots and rendered black.
+- **Six NFS Heat cars imported** (Audi S5, Ford GT, McLaren P1, Lamborghini Diablo SV, Lamborghini Murciélago SV, BMW M3 E46): each exports without errors and assembles without issues. Visible surfaces built: 126 of 128, 112 of 137, 110 of 113, 115 of 122, 95 of 105 and 97 of 103. Every visible surface still missing is a grille (lit in one forward pass; see 1.3.0).
+- **Still not built, on hidden parts only:**
+  - the Diablo SV neons (`CS_PBR_Neons_Max`: normal encoding not recognized);
+  - the M3 E46 spoiler options (`Vehicles/Shaders/Roboto/CS_Generics` is not in the vehicle shader database);
+  - one hidden skinned M3 E46 mesh (no compiled program for its vertex layout);
+  - a prop mesh every car has (`SH_MeshP_Tintable`: two programs that really differ, one samples a smoothness texture).
+- **Tests:** the `heat` test now fails on a light lens tie.
+
 ## 1.3.0
 
 NFS Heat, first version: a Heat car imports with its parts, part options, moving parts, stance, stock paint and materials built from Heat's own shaders. NFS Unbound works as before.

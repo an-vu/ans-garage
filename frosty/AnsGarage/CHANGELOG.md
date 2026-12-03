@@ -1,3 +1,7 @@
+# 1.3.1
+
+- No changes; version kept in step with An's Garage for Blender 1.3.1.
+
 # 1.3.0
 
 - **NFS Heat.** With Heat loaded in Frosty, **Export vehicle...** lists Heat's vehicles (162) and exports one like an Unbound car. Any other game is refused with "Load NFS Unbound or NFS Heat first".

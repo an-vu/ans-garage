@@ -1767,8 +1767,9 @@ def input_constants(entry, obj, assembly_doc):
     return values
 
 
-def evaluate_spec(spec, roots, n=4000, seed=11, fixed=None):
-    """Numeric evaluation of specialized nodes with shared random leaves (used to compare alternatives)."""
+def evaluate_spec(spec, roots, n=4000, seed=11, fixed=None, textures=None):
+    """Numeric evaluation of specialized nodes with shared random leaves (used to compare alternatives).
+    textures: {slot: number} names the texture each slot holds (texture_numbers); none given = the slot numbers."""
     import zlib
     import numpy as np
     leaves, memo = {}, {}
@@ -1798,7 +1799,7 @@ def evaluate_spec(spec, roots, n=4000, seed=11, fixed=None):
                 r = leaf("P:%s.%d" % (rec["name"], rec["c"]))
             elif op == "tex":
                 co = [val(c) for c in rec["coords"]]
-                h = 0.37 * rec["slot"] + sum(c * (3.1 + 1.7 * k) for k, c in enumerate(co))
+                h = 0.37 * (textures or {}).get(rec["slot"], rec["slot"]) + sum(c * (3.1 + 1.7 * k) for k, c in enumerate(co))
                 r = [0.5 + 0.5 * np.sin(h + 0.7 * k) for k in range(4)]
             elif op == "ch":
                 r = val(rec["args"][0])[rec["args"][1]]
@@ -1947,6 +1948,19 @@ def _np_op(op, a, rec):
     raise Unsupported("No numeric evaluation for " + op)
 
 
+def texture_numbers(plans):
+    """Per plan, {slot: number}: one number per texture across the alternatives (the lowest slot any of them reads it
+    from). Two permutations can read the same texture from different slots (NFS Heat: a program that also reads five
+    engine 3D textures numbers its slots ten higher than the one without); a slot without an image keeps its number."""
+    def name(image):
+        return tuple(i.name for i in image) if isinstance(image, (list, tuple)) else image.name
+    lowest = {}
+    for p in plans:
+        for slot, image in p["images"].items():
+            lowest[name(image)] = min(slot, lowest.get(name(image), slot))
+    return [{slot: lowest[name(image)] for slot, image in p["images"].items()} for p in plans]
+
+
 def choose_entry(candidates, plans):
     """Alternatives for one layout must agree after specialization; a single bounded difference is noted."""
     import numpy as np
@@ -1954,11 +1968,12 @@ def choose_entry(candidates, plans):
     notes = []
     keys = [k for k in CONNECTED_OUTPUTS if k in primary["outs"]]
     case = condition_leaves(primary["live"])
-    ref = evaluate_spec(primary["spec"], {k: primary["outs"][k] for k in keys}, fixed=case)
-    for entry, p in zip(candidates[1:], plans[1:]):
+    numbers = texture_numbers(plans)
+    ref = evaluate_spec(primary["spec"], {k: primary["outs"][k] for k in keys}, fixed=case, textures=numbers[0])
+    for entry, p, textures in zip(candidates[1:], plans[1:], numbers[1:]):
         if set(k for k in CONNECTED_OUTPUTS if k in p["outs"]) != set(keys):
             raise Unsupported("Alternative programs expose different outputs for this vertex layout")
-        alt = evaluate_spec(p["spec"], {k: p["outs"][k] for k in keys}, fixed=case)
+        alt = evaluate_spec(p["spec"], {k: p["outs"][k] for k in keys}, fixed=case, textures=textures)
         diff = {}
         for k, a in ref.items():
             b = alt[k]
