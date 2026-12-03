@@ -449,7 +449,7 @@ def profile_slot(obj, index, slot, material, state, export_path, documents, basi
             colors[usage] = {"name": name, "byte": attr.data_type == "BYTE_COLOR"}
     fb_to_blender, blender_to_fb = P.axis_matrices(obj)
     ctx = {"uv": uv, "colors": colors, "tangent_uv": uv.get("TexCoord0", ""), "fb_to_blender": fb_to_blender,
-           "live_scope": scope,
+           "live_scope": scope, "game": games.of(state),
            "blender_to_fb": blender_to_fb, "notes": []}
     basis = None
     if p["uses_frame"]:

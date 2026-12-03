@@ -1153,13 +1153,13 @@ def runtime_rgb(group):
     return next(n for n in group.nodes if n.type == "RGB").outputs[0]
 
 
-def live_group(name, value, scope, field=""):
-    """One user-editable control per live runtime parameter and car (e.g. the vehicle paint)."""
+def live_group(name, value, scope, field="", game="unbound"):
+    """One user-editable control per live runtime parameter and car (e.g. the vehicle paint), named after the car's game."""
     import bpy
     g = runtime_group(scope, name)
     if g:
         return g
-    g = bpy.data.node_groups.new("Unbound | Runtime %s | %s" % (name, Path(scope).name), "ShaderNodeTree")
+    g = bpy.data.node_groups.new("%s | Runtime %s | %s" % (games.LABELS[game], name, Path(scope).name), "ShaderNodeTree")
     g["unbound_live_parameter"], g["unbound_live_scope"], g["unbound_live_field"] = name, scope, field
     g["unbound_stock_value"] = [float(v) for v in value]
     g["unbound_note"] = "Runtime vehicle input. Initial value from the vehicle data; set it in the An's Garage sidebar."
@@ -1586,7 +1586,7 @@ def build_group(profile, p, ctx, identity, label):
                     n.label = "Vehicle condition: " + CONDITIONS[name][0]
                 else:
                     n.node_tree = live_group(name, [p["values"][(name, k)] for k in range(4)], ctx["live_scope"],
-                                             p["live_fields"].get(name, ""))
+                                             p["live_fields"].get(name, ""), ctx.get("game", "unbound"))
                     n.label = "Runtime vehicle input: " + name
                 n.location = (-2600, 1400 - 200 * len(live_nodes))
                 live_nodes[name] = n

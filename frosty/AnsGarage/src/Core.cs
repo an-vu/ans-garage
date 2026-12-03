@@ -9,7 +9,7 @@ namespace AnsGarage
     public static class Core
     {
         // The version of An's Garage (shared with An's Garage for Blender); the only place it is written.
-        public const string Version = "1.4.1";
+        public const string Version = "1.5.0";
         // The game loaded in Frosty: "unbound" or "heat" (null for any other profile).
         public static string Game
         {

@@ -39,7 +39,7 @@ def ensure_library(folder, brands):
     Templates keep their source material slots only: placed copies are built against their car."""
     folder = Path(folder).resolve()
     index = load_index(folder)
-    lib, _ = _addon().library_collection(LIBRARY, "ans_garage_rim_library", folder)
+    lib, _ = _addon().library_collection(LIBRARY, "ans_garage_rim_library", folder, index)
     done = set(lib.get("ans_garage_rim_brands", []))
     for brand in sorted(set(brands) - done):
         manifest = folder / brand / "manifest.json"

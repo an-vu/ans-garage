@@ -279,7 +279,7 @@ def match_object(obj, candidates):
 def principled_group(family):
     """Reusable wiring, deliberately no invented family-specific constants."""
     import bpy
-    name = "Unbound | " + family + " | source inputs"
+    name = "An's Garage | " + family + " | source inputs"
     group = bpy.data.node_groups.get(name)
     if group:
         return group

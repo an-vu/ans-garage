@@ -18,11 +18,11 @@ Brake discs and calipers: their vertex shaders scale the whole mesh about the wh
 g_brakeAndCaliperCustomizeParam.x = rim diameter x the rim's BrakeDiscRatio / 0.4 (a 0.4 m reference disc; same
 capture: 0.57221 x 0.77 / 0.4 = 1.1015). Done here by a "Brake size" modifier.
 """
-GROUP = "Unbound | Wheel fit"
+GROUP = "An's Garage | Wheel fit"
 MODIFIER = "Wheel fit"
 VERSION = 3
 INPUTS = ("Radial offset at blue 0 (W.y)", "Radial offset at blue 1 (W.x + W.z)", "Axle offset (W.w)")
-BRAKE_GROUP = "Unbound | Brake size"
+BRAKE_GROUP = "An's Garage | Brake size"
 BRAKE_MODIFIER = "Brake size"
 BRAKE_REFERENCE_DISC = 0.4
 

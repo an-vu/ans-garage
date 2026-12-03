@@ -1,3 +1,8 @@
+# 1.5.0
+
+- **Export shared parts offers Rims with NFS Heat loaded** (`AnsGarage_Heat_RimLibrary`: 210 rim items of 15 real brands). Tires, License plates and Plate frames stay "(NFS Unbound only)".
+- **Fixed:** with NFS Heat loaded, the parts shown as not offered were exported all the same when their tick was left from before (rims, plates and frames since 1.3.0; only tires were held back). A part that isn't offered is no longer exported.
+
 # 1.4.1
 
 - No changes; version kept in step with An's Garage for Blender 1.4.1.

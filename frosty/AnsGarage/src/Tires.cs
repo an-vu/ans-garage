@@ -35,9 +35,9 @@ namespace AnsGarage
         private static volatile bool cancelled;
         private static volatile Batch running;
 
-        // NFS Heat: the shader textures only. Its tires, rims and plates aren't read by the Blender add-on yet (the
-        // fitting and plate rules were read in NFS Unbound's shaders and data only).
-        private static bool Offered(int part) { return part == 0 || Core.Game != "heat"; }
+        // NFS Heat: the shader textures and the rims. Its tires and plates aren't read by the Blender add-on yet (its tire
+        // items are named another way; the plate rules were read in NFS Unbound's shaders and data only).
+        private static bool Offered(int part) { return Core.Game != "heat" || part == 0 || part == 2; }
 
         public static void ThrowIfCancelled() { if (cancelled) throw new OperationCanceledException(); }
 
@@ -52,7 +52,9 @@ namespace AnsGarage
                 Core.RequireGame();
                 if (!Choose()) return;
                 string root = lastFolder;
-                bool shader = Ticked[0], tires = Ticked[1] && Offered(1), rims = Ticked[2], plates = Ticked[3], frames = Ticked[4];
+                // A part the game isn't offered keeps its tick for the other game and is not exported.
+                Func<int, bool> on = part => Ticked[part] && Offered(part);
+                bool shader = on(0), tires = on(1), rims = on(2), plates = on(3), frames = on(4);
                 var lines = new List<string>();
                 cancelled = false; running = null;
                 FrostyTaskWindow.Show("An's Garage: export shared parts", "Reading game data", task => {

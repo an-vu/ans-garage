@@ -2,6 +2,19 @@
 
 Older Frosty plugin history: `frosty/AnsGarage/CHANGELOG.md`.
 
+## 1.5.0
+
+Rims for NFS Heat cars: the rim library that NFS Unbound cars have, switched on for NFS Heat. No second rim code.
+
+- **Rim library for NFS Heat.** Export shared parts in Frosty (1.5.0) with NFS Heat loaded writes `AnsGarage_Heat_RimLibrary`: 210 rim items, 104 models of 15 real brands (NFS Unbound's 16 without Loma), found by the same rules (the brand folders under `sharedcustomizedparts/wheels`; the NFS-made drag and "ghost" wheels left out).
+- **A Heat car's Wheels section has Front rims, Rear rims and All four**, as an Unbound car's. A library rim is resized to the car's factory rim with the wheel formula (the rim rule is the same in both games' wheel shaders: `wheel_fit_check.py`), the brakes follow its `BrakeDiscRatio`, and it reads the car's live rim colours. Stock brings the car's own wheel set back.
+- **Each game keeps its own rim library in a scene** ("An's Garage rim library" and "An's Garage rim library (NFS Heat)"), so a car of each game can carry library rims at once.
+- **A car's runtime control groups carry its game's name** ("Heat | Runtime ..."; they were named "Unbound | ..." on a Heat car).
+- **Node groups both games share have a neutral name:** "An's Garage | Wheel fit", "An's Garage | Brake size" and "An's Garage | <family> | source inputs" (they were "Unbound | ..."). A car saved before keeps its old groups, which work as before.
+- **Unchecked in NFS Heat**, as for its own wheels and stated in each Heat car's report: the sizes the game feeds the wheel and brake formulas. That a library rim is resized to the factory rim's diameter and width is how NFS Unbound does it (frame capture); for NFS Heat it is taken over.
+- **Still not read for NFS Heat:** tires, license plates and frames, liveries, paint finishes, dirt, dust and wet.
+- **Tests:** the rims test runs on either game (`rims:heat`: the Heat Audi S5 with Heat's library, the same 16 checks as `rims`).
+
 ## 1.4.1
 
 Housekeeping after NFS Heat: one name and one test for what both games share. Nothing changes in what is built.

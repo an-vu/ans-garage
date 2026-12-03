@@ -1,4 +1,4 @@
-"""Rim library (real aftermarket brands) on a freshly imported car (factory settings).
+"""Rim library (real aftermarket brands) on a freshly imported car (factory settings), for a car and library of either game.
 blender --background --factory-startup --python-exit-code 1 --python test_rims.py -- <addon parent dir> <export dir> <rim library dir> <out dir>
 """
 import importlib
@@ -32,13 +32,17 @@ def check(name, ok, detail=None):
 index = R.load_index(library)
 brands = sorted({r["Brand"] for r in index["Rims"]})
 names = R.rim_names(index)
-check("Library: real brands only", len(brands) == 16 and not any(
+# NFS Unbound has 16 real brands; NFS Heat the same ones without Loma.
+game = importlib.import_module(addon.__name__ + ".games").of(index)
+check("Library: real brands only", len(brands) == {"unbound": 16, "heat": 15}[game] and not any(
     k in n.lower() for n in names for k in ("turbofan", "led rims", "infinity", "panda", "bleeding", "codenine", "steel")),
-    {"Brands": brands, "Models": len(names)})
+    {"Game": game, "Brands": brands, "Models": len(names)})
 
 addon.import_manifest(str(export / "manifest.json"))
 root = next(c for c in bpy.context.scene.collection.children if c.get("unbound_assembly_path"))
 bpy.context.scene["ans_garage_shared_parts"] = str(library.parent)
+check("The car's game has this rim library", addon.car_game(root) == game
+      and Path(addon.library_folder(bpy.context, "rim", game) or ".").resolve() == library.resolve(), {"Car": addon.car_game(root)})
 factory = next(c for c in root.children if c.get("unbound_choice_group") == "Rims")
 factory_rims = addon.assembly_module().wheels.factory_rims(json.loads(Path(root["unbound_assembly_path"]).read_text(encoding="utf-8-sig")))
 

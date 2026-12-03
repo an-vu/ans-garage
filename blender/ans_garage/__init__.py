@@ -4,7 +4,7 @@ Imports the manifest's exported FBX files without recentering or applying transf
 Source slots are restored, then surfaces are built from compiled source-shader profiles
 (static state) before vehicle assembly. Shaders without a resolved profile stay unconnected and are reported.
 """
-bl_info = {"name": "An's Garage for Blender", "author": "An Vu", "version": (1, 4, 1), "blender": (4, 1, 0),
+bl_info = {"name": "An's Garage for Blender", "author": "An Vu", "version": (1, 5, 0), "blender": (4, 1, 0),
            "location": "File > Import > An's Garage vehicle; 3D View > Sidebar > An's Garage",
            "description": "Import NFS Unbound vehicles exported with An's Garage for Frosty",
            "category": "Import-Export"}
@@ -146,9 +146,9 @@ def visible_surfaces(root, ttl=2.0):
 
 
 LIBRARY_FILES = {"tire": "tires.json", "rim": "rims.json", "plate": "plates.json", "shader": "textures.json"}
-# The shared parts read for each game. NFS Heat: its shader textures; its tires, rims and plates aren't read yet (the
-# fitting and plate rules were read in NFS Unbound's shaders and data only).
-LIBRARY_KINDS = {"unbound": ("shader", "tire", "rim", "plate"), "heat": ("shader",)}
+# The shared parts read for each game. NFS Heat: its shader textures and rims; its tires and plates aren't read yet (its
+# tire items are named another way; the plate rules were read in NFS Unbound's shaders and data only).
+LIBRARY_KINDS = {"unbound": ("shader", "tire", "rim", "plate"), "heat": ("shader", "rim")}
 _SHARED_SCAN = {}
 
 
@@ -429,10 +429,15 @@ def import_library_parts(manifest):
     return objects
 
 
-def library_collection(name, key, folder):
+def library_collection(name, key, folder, index):
     """The hidden collection of a part library imported from `folder`: (collection, True when it must be filled now).
-    A collection imported from another folder is replaced."""
+    One per game (`index`: the library's index, which names its game), so cars of two games keep their own parts; a
+    collection imported from another folder is replaced."""
     import bpy
+    from . import games
+    game = games.of(index)
+    if game != "unbound":
+        name = "%s (%s)" % (name, games.TITLES[game])
     lib = bpy.data.collections.get(name)
     if lib is not None and lib.get(key) == str(folder):
         return lib, False
@@ -769,8 +774,10 @@ def car_notes(context, root):
     game = car_game(root)
     if game != "unbound":
         from . import games
-        notes.append(("game-parts", "INFO", "%s: tires, rims, license plates, liveries, paint finishes and dirt aren't read "
-                      "yet (the car keeps its own)" % games.TITLES[game]))
+        parts = [text for kind, text in (("tire", "tires"), ("rim", "rims"), ("plate", "license plates"))
+                 if kind not in LIBRARY_KINDS[game]] + ["liveries", "paint finishes"]
+        notes.append(("game-parts", "INFO", "%s: %s and dirt aren't read yet (the car keeps its own)"
+                      % (games.TITLES[game], ", ".join(parts))))
     if not any(library_folder(context, kind, game) for kind in LIBRARY_KINDS[game]):
         notes.append(("shared-parts", "INFO", "No shared parts folder yet: the shader textures, tires, rims, plates and "
                       "frames come from it (Set folder…, under Wheels or License plate)" if game == "unbound" else

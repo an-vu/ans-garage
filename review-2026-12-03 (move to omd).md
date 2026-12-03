@@ -285,3 +285,11 @@ The other five cars both games have were exported from Heat and imported: Ford G
 - [ ] **Unchecked in Heat:** the engine constant that scales the grilles' metalness (taken as 1, the value captured in Unbound; marked in the material and in the car's report), which program of a pair the main view draws, the blend state.
 - [ ] Still not built, hidden parts only: Diablo neons, M3 spoiler options, one skinned M3 mesh, a prop mesh on every car.
 - Correction to the first reading: the grille's opacity is multiplied by the fog fade of transparent surfaces (built as 1), not by a vertex alpha.
+
+## 1.4.1 and 1.5.0 (2026-12-03)
+
+- [x] **1.4.1, housekeeping:** the add-on modules that serve both games lost their `unbound_` prefix; the six Heat cars run the same vehicle test as the Unbound cars (37 checks); the Heat test keeps only what Heat alone has or lacks.
+- [x] **1.5.0, rims for Heat:** the existing rim library switched on for Heat (210 rim items, 104 models, 15 brands). No second rim code: one line in the plugin, one table entry in the add-on, one library collection per game.
+- [x] Fixed in the plugin: with Heat loaded, parts shown as not offered were still exported when their tick was left on.
+- [ ] Left for Heat: tires, plates and frames, liveries, paint finishes, dirt/dust/wet; the frame capture items.
+- Rule for finishing Heat: switch the existing feature on; a table entry only where Heat's data differs; new code only where its shader does something Unbound's doesn't.

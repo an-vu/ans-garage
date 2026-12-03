@@ -84,16 +84,16 @@ check("Paint colour control holds the stock colour", group is not None and all(
     abs(a - b) < 1e-6 for a, b in zip(P.runtime_rgb(group).default_value[:3], paint.get("Value", [9, 9, 9]))))
 check("No paint finish control", P.runtime_group(scope, "Ext_Carpaint_Material") is None)
 
-# Shared parts by game: Heat's shader textures are found, and none of the libraries only read for NFS Unbound.
+# Shared parts by game: Heat's shader textures and rims are found, and none of the libraries only read for NFS Unbound.
 shared = str(export.parent)
 status = addon.library_status(shared, "heat")
-check("Shared parts folder: NFS Heat's shader textures found", [label for label, _ in status] == ["Shader textures"]
+check("Shared parts folder: NFS Heat's shader textures and rims found", [label for label, _ in status] == ["Shader textures", "Rims"]
       and all(found for _, found in status) and addon.library_folder(bpy.context, "shader", "heat"), status)
-check("No tire, rim or plate library for an NFS Heat car", not any(
-    addon.library_folder(bpy.context, kind, "heat") for kind in ("tire", "rim", "plate"))
+check("No tire or plate library for an NFS Heat car", not any(
+    addon.library_folder(bpy.context, kind, "heat") for kind in ("tire", "plate"))
     and not addon.library_folder(bpy.context, "shader", "unbound"))
 notes = [text for _, _, text in addon.car_notes(bpy.context, root)]
-check("The car's section says what isn't read for NFS Heat yet", any("NFS Heat: tires, rims, license plates" in n for n in notes), notes)
+check("The car's section says what isn't read for NFS Heat yet", any("NFS Heat: tires, license plates, liveries, paint finishes and dirt" in n for n in notes), notes)
 
 # What is only read for NFS Unbound stays off.
 check("No dirt, dust and wet sliders", not any(prop in bpy.context.scene for _, prop, _ in P.CONDITIONS.values()))

@@ -26,9 +26,9 @@ The vehicle list is read once (about 3.5 minutes) and cached in `%LOCALAPPDATA%\
 
 **Tools → An's Garage → Export shared parts...** exports what every car can use, once, into one folder:
 - tick what to export: Shader textures (every car's materials need them), Tires (Falken, Toyo), Rims (real brands), License plates, Plate frames, or all of them;
-- each gets its own subfolder, named after the game (`AnsGarage_Unbound_ShaderTextures`, `AnsGarage_Unbound_TireLibrary`, `AnsGarage_Unbound_RimLibrary`, `AnsGarage_Unbound_PlateLibrary`; `AnsGarage_Heat_ShaderTextures`), so both games can use one folder;
+- each gets its own subfolder, named after the game (`AnsGarage_Unbound_ShaderTextures`, `AnsGarage_Unbound_TireLibrary`, `AnsGarage_Unbound_RimLibrary`, `AnsGarage_Unbound_PlateLibrary`; `AnsGarage_Heat_ShaderTextures`, `AnsGarage_Heat_RimLibrary`), so both games can use one folder;
 - plates and frames share one library: exporting only one of them keeps the other;
-- with NFS Heat loaded only the shader textures are offered: the Blender add-on doesn't read Heat's tires, rims and plates yet.
+- with NFS Heat loaded the shader textures and the rims are offered: the Blender add-on doesn't read Heat's tires and plates yet.
 
 In Blender, set that folder once (the add-on's preferences, **Shared parts folder**); it finds each library by itself.
 
@@ -46,6 +46,6 @@ The Windows .NET Framework compiler (C# 5), x64, no NuGet. The output goes to `b
 - Runtime suspension is not reproduced; wheel placement uses the authored rest transforms. Tire, rim and brake sizes are applied in Blender with the game's shader formulas.
 - Item restrictions and permutation offsets are recorded, not evaluated.
 - Kit parts without a localized name keep only their category and brand logo key.
-- NFS Heat: liveries are untested; the tire, rim and plate libraries aren't exported.
+- NFS Heat: liveries are untested; the tire and plate libraries aren't exported.
 
 Data formats: `docs/assembly-data.md`, `docs/material-data.md`.

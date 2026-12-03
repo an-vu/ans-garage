@@ -357,7 +357,8 @@ databases = {json.loads(m["unbound_surface_evidence_json"]).get("ShaderDatabaseS
              for m in bpy.data.materials if m.get("unbound_surface_profile")}
 others = [games.LABELS[g] + " | " for g in games.LABELS if g != game]
 check("Materials come from the game's own shader database", databases == {profiles_mod.profiles(game)["DatabaseSHA256"]}
-      and not any(g.name.lower().startswith(tuple((o + "cs_").lower() for o in others)) for g in bpy.data.node_groups),
+      and not any(g.name.lower().startswith(tuple((o + p).lower() for o in others for p in ("cs_", "runtime ")))
+                  for g in bpy.data.node_groups),
       {"Databases": len(databases)})
 exposure = {k: n for k, n in unbuilt.items() if k.endswith("after specialization: 44.w")}
 check("No visible surface left unbuilt by the camera exposure alone (a live tint falls back to the stock tint)",

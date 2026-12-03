@@ -41,7 +41,7 @@ def ensure_library(folder):
     import bpy
     folder = Path(folder).resolve()
     index = load_index(folder)
-    lib, fill = _addon().library_collection(LIBRARY, "ans_garage_tire_library", folder)
+    lib, fill = _addon().library_collection(LIBRARY, "ans_garage_tire_library", folder, index)
     if fill:
         overrides = index["ShaderOverrides"]
         for brand in index["Brands"]:
